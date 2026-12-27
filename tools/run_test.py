@@ -149,6 +149,26 @@ fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3)
 check(ns.state.seal == "JUSTICE" and ns.learn.judgementYes, "Judgement usable with a seal learned in combat")
 SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1)
 check(ns.state.seal == nil and ns.lastRemoval == "Judgement", "purge noticed in combat (Judgement check)")
+-- 3b) a signal proved with one Seal, or in an earlier fight, must not clear another Seal
+local function leaveCombat() inCombat = false; fire("PLAYER_REGEN_ENABLED"); tick(1) end
+local function enterCombat() fire("PLAYER_REGEN_DISABLED"); inCombat = true; tick(1) end
+local function poke() for i = 1, 5 do fire("UNIT_AURA", "player"); fire("SPELL_UPDATE_USABLE"); tick(0.5) end end
+reset(); SIM.buffApi = true; SIM.buffUp = true; inCombat = true
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3); poke()
+check(ns.learn.buffYes, "buff check proved with Seal of Command")
+SIM.hiddenBuffID = 20164
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3); poke()
+check(ns.state.seal == "JUSTICE", "a Seal whose own buff was never seen is kept")
+SIM.hiddenBuffID = nil
+AURAS = { { name = "Seal of Command", expirationTime = GetTime() + 30, duration = 30 } }
+leaveCombat(); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(1)
+PalaSealTrackerDB.judgementSignalOK, PalaSealTrackerDB.buffSignalOK = true, true
+SIM.blindInCombat = true; enterCombat(); tick(2); poke()
+check(ns.state.seal == "COMMAND", "a later fight where both signals are hidden keeps the Seal")
+SIM.blindInCombat = false; leaveCombat(); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(2)
+enterCombat(); SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1)
+check(ns.state.seal == nil, "Seal cast before the fight, purged in it: noticed")
+AURAS = {}; SIM.buffApi = false; inCombat = true
 -- 4) option off: nothing cleared
 PalaSealTrackerDB.combatCheck = false; SIM.buffUp = true
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(2); SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1)

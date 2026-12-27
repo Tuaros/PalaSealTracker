@@ -632,6 +632,7 @@ local function OnCast(spellID)
     if not seal then return end
     state.seal, state.lastSeal = seal, seal
     state.spellID = spellID
+    state.buffSeen, state.judgementSeen = false, false
     state.castAt = GetTime()
     state.expires = GetTime() + ns.db.duration
     ns.ApplyVisual(true)
@@ -721,6 +722,8 @@ end
 --      buff means the Seal is gone.
 -- "Proved" means: seen to say "Seal present" while we know a Seal is up, and (for Judgement) seen to say
 -- "no Seal" out of combat when the buff list confirms there is none. Until then nothing is cleared.
+-- On top of that, a signal must have said "Seal present" for the current cast in the current fight before
+-- its "no" counts: a buff can have another ID than its spell, and some fights may hide more than others.
 -- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
 --------------------------------------------------------------------------
 
@@ -758,15 +761,14 @@ local function SignalsSayGone()
     -- a "yes" only counts when seen IN combat: a signal that works out of combat but goes blind in
     -- combat would otherwise look like a purge the moment a fight starts
     if InCombatLockdown() then
-        if judgement == "yes" then learn.judgementYes = true end
-        if buff == "yes" then learn.buffYes = true; ns.db.buffSignalOK = true end
+        if judgement == "yes" then learn.judgementYes = true; state.judgementSeen = true end
+        if buff == "yes" then learn.buffYes = true; state.buffSeen = true; ns.db.buffSignalOK = true end
         if learn.judgementYes and learn.judgementNo then ns.db.judgementSignalOK = true end
     end
     if sinceCast < 1.5 or not InCombatLockdown() then return false end
     local judgementTrusted = ns.db.judgementSignalOK or (learn.judgementYes and learn.judgementNo)
-    local buffTrusted = ns.db.buffSignalOK or learn.buffYes
-    if buffTrusted and buff == "no" then return true, "buff" end
-    if judgementTrusted and judgement == "no" and buff ~= "yes" then return true, "Judgement" end
+    if state.buffSeen and buff == "no" then return true, "buff" end
+    if judgementTrusted and state.judgementSeen and judgement == "no" and buff ~= "yes" then return true, "Judgement" end
     return false
 end
 
@@ -826,6 +828,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_DEAD")
 events:RegisterEvent("SPELL_UPDATE_USABLE")
 if events.RegisterUnitEvent then
@@ -845,6 +848,10 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     elseif event == "SPELL_UPDATE_USABLE" then
         if ns.db and state.seal and InCombatLockdown() then ns.QueueCombatCheck() end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        -- a new fight: both signals must show the Seal again before they may clear it
+        state.buffSeen, state.judgementSeen = false, false
+        if ns.db then ns.QueueCombatCheck() end
     elseif event == "PLAYER_REGEN_ENABLED" then
         QueueSync(0.5)
     elseif event == "PLAYER_ENTERING_WORLD" then

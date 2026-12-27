@@ -92,6 +92,7 @@ end
 C_UnitAuras.GetPlayerAuraBySpellID = function(id)
   if not SIM.buffApi then return nil end
   if SIM.blindInCombat and inCombat then return nil end
+  if SIM.hiddenBuffID == id then return nil end   -- a Seal whose buff has another ID than its spell
   if SIM.buffUp then return { spellId = id } end
   return nil
 end
