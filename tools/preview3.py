@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 MEDIA, OUT = sys.argv[1], sys.argv[2]
 ENTRIES = []   # (label, layer files, colour, flames)
 SEAL_COLORS = {"righteousness": (1.00, 0.85, 0.10), "command": (0.90, 0.10, 0.10), "crusader": (1.00, 0.55, 0.00),
-               "justice": (0.20, 0.40, 1.00), "wisdom": (0.60, 0.20, 1.00), "light": (1.00, 1.00, 1.00), "fury": (0.80, 0.20, 0.60)}
+               "justice": (0.20, 0.40, 1.00), "wisdom": (0.60, 0.20, 1.00), "light": (1.00, 1.00, 1.00), "fury": (0.80, 0.20, 0.60), "warning": (1.00, 0.05, 0.03)}
 
 
 def style_files(style, seal):

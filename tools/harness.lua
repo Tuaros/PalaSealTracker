@@ -82,7 +82,8 @@ function Minimap:GetWidth() return 140 end
 function Minimap:GetCenter() return 1800, 900 end
 function GetCursorPosition() return 1700, 950 end
 function IsPlayerSpell(id) return true end
-function UnitIsDeadOrGhost() return false end
+function UnitIsDeadOrGhost() return DEAD or false end
+function UnitClass() return "x", PLAYERCLASS or "PALADIN" end
 SIM = { buffUp = false, blindInCombat = false, buffApi = true, judgementWorks = true }
 C_Spell.IsSpellUsable = function(id)
   if SIM.blindInCombat and inCombat then return false, false end

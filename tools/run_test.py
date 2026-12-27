@@ -37,7 +37,7 @@ for _, seal in ipairs(ns.SEAL_ORDER) do
   PalaSealTrackerDB.styles[seal] = nil; PalaSealTrackerDB.flames[seal] = nil
 end
 local count = 0 for _ in pairs(seen) do count = count + 1 end
-check(count == #ns.STYLES and #ns.STYLES == 12, "all 12 styles reachable with the arrows and drawable")
+check(count == #ns.STYLES and #ns.STYLES == 19, "all 19 styles reachable with the arrows and drawable")
 ns.StepStyle("JUSTICE", -1); check(ns.Theme("JUSTICE") == "wing", "previous-style arrow")
 PalaSealTrackerDB.styles.JUSTICE = nil
 ns.preview = nil; ns.Refresh()
@@ -180,7 +180,7 @@ PalaSealTrackerDB.styles.FURY = "boneskull"; PalaSealTrackerDB.flames.FURY = tru
 ns.preview = "FURY"; ns.Refresh()
 local found = false
 for _, f in ipairs(AllFrames) do end
-check(ns.STYLE_BY_KEY.bone and ns.STYLE_BY_KEY.boneskull and #ns.STYLES == 12, "Bone and Bone Skull styles added (12 styles)")
+check(ns.STYLE_BY_KEY.bone and ns.STYLE_BY_KEY.boneskull and #ns.STYLES == 19, "Bone and Bone Skull styles present (19 styles)")
 ns.preview = nil; ns.Refresh()
 -- minimap button
 check(PalaSealTrackerMinimapButton:IsShown(), "minimap button shown")
@@ -197,5 +197,70 @@ check(math.abs(PalaSealTrackerDB.minimapAngle - 153.4) < 1, "dragging moves the 
 SlashCmdList.PALASEALTRACKER("minimap")
 check(not PalaSealTrackerMinimapButton:IsShown(), "/pst minimap hides it")
 SlashCmdList.PALASEALTRACKER("minimap")
+-- ===== 1.4: alerts =====
+reset(); SIM.buffApi = true; SIM.hiddenBuffID = nil; SIM.blindInCombat = false; SIM.buffUp = false; AURAS = {}
+if PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") end
+PalaSealTrackerDB.locked = true; PalaSealTrackerDB.showIdle = false; PalaSealTrackerDB.enabled = true
+PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
+PalaSealTrackerDB.duration = 30; PalaSealTrackerDB.animation = "fade"
+ns.state.seal = nil; ns.testMissing = nil; ns.preview = nil; leaveCombat(); tick(5)
+check(not display:IsShown() and display.scripts.OnUpdate == nil, "no warning and no loop out of combat")
+fire("PLAYER_REGEN_DISABLED"); inCombat = true; tick(1)
+check(not display:IsShown(), "warning waits a moment at the start of a fight")
+tick(1)
+check(display:IsShown() and ns.mode == "missing", "red warning in combat without a Seal")
+local lo, hi = 1, 0
+for i = 1, 100 do tick(0.02); lo = math.min(lo, display.alpha); hi = math.max(hi, display.alpha) end
+check(hi - lo > 0.3, "the warning blinks")
+SIM.buffUp = true; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(1)
+check(ns.mode == "active", "casting a Seal ends the warning")
+tick(29.5)
+check(ns.state.seal == nil and ns.mode ~= "missing", "Seal just ran out: no red yet")
+tick(2)
+check(ns.mode == "missing", "Seal ran out in combat: red warning")
+leaveCombat()
+check(not display:IsShown() and display.scripts.OnUpdate == nil, "warning and loop stop after the fight")
+PalaSealTrackerDB.missingWarn = false; enterCombat(); tick(3)
+check(not display:IsShown(), "warning option off")
+PalaSealTrackerDB.missingWarn = true; leaveCombat()
+PLAYERCLASS = "MAGE"; enterCombat(); tick(3)
+check(not display:IsShown(), "no warning on other classes")
+PLAYERCLASS = nil; leaveCombat()
+ns.state.known = false; ns.state.missingSince = nil; fire("PLAYER_REGEN_DISABLED"); inCombat = true; tick(3)
+check(not display:IsShown(), "no warning when the Seal is unknown (reload in combat)")
+leaveCombat(); DEAD = true; ns.state.known = true; enterCombat(); tick(3)
+check(not display:IsShown(), "no warning while dead")
+DEAD = nil; leaveCombat()
+-- Judgement
+local flares, realFlare = 0, ns.Flare
+ns.Flare = function() flares = flares + 1; realFlare() end
+SIM.buffUp = true; enterCombat(); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(1)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(9.5)
+check(flares == 0, "no glow before Judgement is ready")
+tick(1); check(flares == 1 and ns.mode == "active", "glow when Judgement is ready")
+tick(2)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(5)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(6)
+check(flares == 1, "a newer Judgement restarts the wait"); tick(5)
+check(flares == 2, "one glow per Judgement")
+C_Spell.GetSpellCooldown = function() return { duration = 8 } end
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(8.5)
+check(flares == 3 and PalaSealTrackerDB.judgementCD == 8, "real cooldown used when readable")
+C_Spell.GetSpellCooldown = function() return { duration = 1.5 } end
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(1)
+check(PalaSealTrackerDB.judgementCD == 8, "global cooldown not mistaken for it")
+issecretvalue = function(v) return v == "SECRET" end
+C_Spell.GetSpellCooldown = function() return { duration = "SECRET" } end
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(8.5)
+check(flares == 4, "hidden cooldown: own timer"); issecretvalue = nil
+PalaSealTrackerDB.judgementGlow = false
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(9)
+check(flares == 4, "glow option off"); PalaSealTrackerDB.judgementGlow = true
+ns.state.seal = nil; leaveCombat(); tick(1)
+SlashCmdList.PALASEALTRACKER("")
+ns.TestMissing(); check(ns.mode == "missing", "warning test button"); tick(4); check(ns.mode ~= "missing", "warning test ends")
+ns.TestFlare(); check(flares == 5 and display.scripts.OnUpdate, "glow test button"); tick(2)
+check(display.scripts.OnUpdate == nil, "loop stops after the glow")
+SlashCmdList.PALASEALTRACKER("")
 print("ALL TESTS PASSED")
 ''')

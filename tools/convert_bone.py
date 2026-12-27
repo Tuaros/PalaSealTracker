@@ -1,9 +1,16 @@
-"""Turns the SealGlow bone crescents into PalaSealTracker layers.
+"""Turns the SealGlow crescents into PalaSealTracker layers.
+
+Usage: convert_bone.py <folder with the SealGlow art> <Media folder> [style,style...]
+
+Bone, Bone Skull, Grave Chain and Bone Thorns:
 
 The bone itself stays bone-coloured (metal layer, not tinted); the golden glow and the flames are
 separated by colour (bright + saturated) into the fire/core layers, so they take the Seal colour.
 The *_flame pictures are the same art at 1254 px, so they are scaled to 1024 first and then placed
 exactly like the plain ones: switching Flames on does not move the bones.
+
+The golden crescents (GOLDEN) are pure light: the whole picture becomes fire/core layers, so all of it
+takes the Seal colour.
 """
 import os, sys
 import numpy as np
@@ -13,7 +20,16 @@ UP, OUT = sys.argv[1], sys.argv[2]
 SOURCES = {
     "bone": ("crescent_bone.png", "crescent_bone_flame.png"),
     "boneskull": ("crescent_boneskull.png", "crescent_boneskull_flame.png"),
+    "gravechain": ("crescent_chain.png", "crescent_chain_flame.png"),
+    "bonethorns": ("crescent_thorns.png", None),            # already burns in the plain picture
+    "classic": ("crescent.png", "crescent_flame.png"),
+    "feathered": ("crescent_feather.png", "crescent_feather_flame.png"),
+    "angelwing": ("crescent_plainwing.png", "crescent_plainwing_flame.png"),
+    "runearc": ("crescent_runic.png", "crescent_runic_flame.png"),
+    "holycross": ("crescent_cross.png", "crescent_cross_flame.png"),
 }
+GOLDEN = {"classic", "feathered", "angelwing", "runearc", "holycross"}
+LOW_SATURATION = {"bonethorns"}                             # pale flames: separate them by a lower threshold
 W, H = 512, 1024
 SCALE, LEFT = 0.95, 92
 
@@ -60,10 +76,24 @@ def save_metal(rgb, a, name):
         os.path.join(OUT, name), optimize=True)
 
 
-def split(rgb, alpha, name, glow_boost):
+def split_golden(rgb, alpha, name):
+    # gold art: red is always full, so the detail is in green and blue (dark gold .. white)
+    light = rgb @ np.array([0.30, 0.45, 0.25], np.float32)
+    if name == "angelwing":                 # a broad bright shape: darker, so the feathers stay visible
+        fire = alpha * np.clip((light - 0.30) / 0.70, 0, 1) ** 1.9
+        hot = alpha * np.clip((rgb[..., 2] - 0.70) / 0.3, 0, 1) * 0.55
+    else:
+        fire = alpha * np.clip((light - 0.12) / 0.62, 0, 1) ** 1.25
+        hot = alpha * np.clip((rgb[..., 2] - 0.45) / 0.5, 0, 1)
+    halo = blur(fire, 8) * 0.45 + blur(fire, 24) * 0.3
+    save_add(np.maximum(fire, halo * (1 - 0.6 * alpha)), f"style_{name}_fire.png")
+    save_add(hot * 0.9, f"style_{name}_core.png")
+
+
+def split(rgb, alpha, name, glow_boost, s0=0.38):
     v = rgb.max(-1)
     s = (v - rgb.min(-1)) / np.maximum(v, 1e-3)
-    glowy = np.clip((s - 0.38) / 0.28, 0, 1) * np.clip((v - 0.3) / 0.3, 0, 1)
+    glowy = np.clip((s - s0) / 0.28, 0, 1) * np.clip((v - 0.3) / 0.3, 0, 1)
     fire = alpha * glowy * v
     metal_a = alpha * (1 - glowy)
     # the bone keeps its colour, a little less yellow so the Seal colour reads around it
@@ -75,11 +105,19 @@ def split(rgb, alpha, name, glow_boost):
     save_add(np.clip(alpha * glowy * np.clip((v - 0.78) / 0.2, 0, 1), 0, 1), f"style_{name}_core.png")
 
 
-for key, (plain, flame) in SOURCES.items():
+ONLY = sys.argv[3].split(",") if len(sys.argv) > 3 else list(SOURCES)
+for key in ONLY:
+    plain, flame = SOURCES[key]
     rgb, alpha = load_rgba(os.path.join(UP, plain))
     ys, xs = np.nonzero(alpha > 0.1)
     bx0, cy = xs.min(), (ys.min() + ys.max()) / 2
-    split(place(rgb, bx0, cy), place(alpha, bx0, cy), key, 1.3)
-    frgb, falpha = load_rgba(os.path.join(UP, flame))
-    split(place(frgb, bx0, cy), place(falpha, bx0, cy), key + "_flame", 1.15)
+    for picture, name, boost in ((plain, key, 1.3), (flame, key + "_flame", 1.15)):
+        if not picture:
+            continue
+        rgb, alpha = load_rgba(os.path.join(UP, picture))
+        rgb, alpha = place(rgb, bx0, cy), place(alpha, bx0, cy)
+        if key in GOLDEN:
+            split_golden(rgb, alpha, name)
+        else:
+            split(rgb, alpha, name, boost, 0.22 if key in LOW_SATURATION else 0.38)
     print("converted", key)

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.0
+
+- New: the crescents blink red when you are in combat without a Seal
+- New: the crescents flare up when Judgement is ready again. Set your Judgement cooldown in the options if it is not 10 seconds
+- New styles: Grave Chain, Bone Thorns, Classic, Feathered, Angel Wing, Rune Arc and Holy Cross (19 in total)
+- Both alerts can be tested and turned off in the options
+
 ## v1.3.1
 
 - Fixed: a Seal could disappear from the display in combat while it was still active

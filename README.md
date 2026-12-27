@@ -6,10 +6,12 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 
 ## Features
 
-- 12 crescent styles, chosen separately for each Seal, with optional flames
+- 19 crescent styles, chosen separately for each Seal, with optional flames
 - Custom colour for each Seal, with a button to restore the default
 - Countdown, and a pulse shortly before the Seal ends
 - Swap animations: crossfade, zoom, flip, sweep in and flash
+- Red warning when you are in combat without a Seal
+- Glow when Judgement is ready again
 - Resizable options window and a minimap button
 - No constantly running loops while no Seal is active
 

@@ -11,7 +11,8 @@
 --
 -- Why it is light
 --   There is no loop that runs all the time. The only OnUpdate script runs while a Seal is active (to
---   count down) or while a swap animation plays, and it switches itself off afterwards. Nothing scans
+--   count down), while a swap animation plays or while the "no Seal" warning blinks in combat, and it
+--   switches itself off afterwards. Nothing scans
 --   party members, nameplates, bags or the combat log.
 --------------------------------------------------------------------------
 
@@ -64,6 +65,13 @@ ns.STYLES = {
     -- from SealGlow; with Flames on these use their own burning versions instead of the flames overlay
     { key = "bone",      label = "Bone",      metal = true, flameVariant = true },
     { key = "boneskull", label = "Bone Skull", metal = true, flameVariant = true },
+    { key = "gravechain", label = "Grave Chain", metal = true, flameVariant = true },
+    { key = "bonethorns", label = "Bone Thorns", metal = true, builtInFlames = true },
+    { key = "classic",   label = "Classic",    flameVariant = true },
+    { key = "feathered", label = "Feathered",  flameVariant = true },
+    { key = "angelwing", label = "Angel Wing", flameVariant = true },
+    { key = "runearc",   label = "Rune Arc",   flameVariant = true },
+    { key = "holycross", label = "Holy Cross", flameVariant = true },
 }
 local STYLE_BY_KEY = {}
 for index, style in ipairs(ns.STYLES) do style.index = index; STYLE_BY_KEY[style.key] = style end
@@ -112,6 +120,7 @@ ns.DEFAULTS = {
     showIdle = false, idleAlpha = 0.35,
     showTimer = true, warnPulse = true, warnSeconds = 5,
     duration = 30, learnDuration = true, combatCheck = true,
+    missingWarn = true, judgementGlow = true, judgementCD = 10,
     minimap = true, minimapAngle = 200,
     animation = "fade", animTime = 0.35,
     styles = {}, flames = {}, colors = {},
@@ -120,6 +129,11 @@ ns.DEFAULTS = {
 local DEFAULTS = ns.DEFAULTS
 local MIN_DURATION, MAX_DURATION = 10, 120
 
+local MIN_JUDGEMENT_CD, MAX_JUDGEMENT_CD = 5, 15
+local MISSING_DELAY = 1.5   -- seconds in combat without a Seal before the red warning starts
+local FLARE_TIME = 1.2      -- length of the "Judgement is ready" flare
+
+-- known: false until a Seal was cast or the buffs were read once (a /reload in combat hides the Seal)
 local state = { seal = nil, lastSeal = nil, expires = 0, castAt = 0, spellID = nil }
 ns.state = state
 
@@ -223,7 +237,8 @@ function ns.NewSide(parent, mirrored)
 end
 
 -- style: a style key (nil = the Seal's own); flames: nil = the Seal's own setting
-function ns.PaintSide(side, seal, styleKey, dim, flames)
+-- dim: greyed out; warn: all red (the "no Seal" warning)
+function ns.PaintSide(side, seal, styleKey, dim, flames, warn)
     local file = SEAL_FILES[seal]
     if not file then
         for _, tex in ipairs(side.list) do tex:Hide() end
@@ -234,6 +249,7 @@ function ns.PaintSide(side, seal, styleKey, dim, flames)
     flames = flames and not style.builtInFlames
 
     local r, g, b = ns.Color(seal)
+    if warn then r, g, b = 1, 0.05, 0.03; dim = true end
     local lr, lg, lb = r + (1 - r) * 0.6, g + (1 - g) * 0.6, b + (1 - b) * 0.6
     local fireFile, metalFile, coreFile
     if style.perSeal then
@@ -253,7 +269,7 @@ function ns.PaintSide(side, seal, styleKey, dim, flames)
     side.flash:SetTexture(fireFile)
     if metalFile then
         side.metal:SetTexture(metalFile)
-        side.metal:SetVertexColor(1, 1, 1)
+        if warn then side.metal:SetVertexColor(1, 0.35, 0.3) else side.metal:SetVertexColor(1, 1, 1) end
         side.metal:SetDesaturated(dim and true or false)
         side.metal:Show()
     else
@@ -356,10 +372,11 @@ local function ResetSlot(slot)
     SetSlotTransform(slot, 1, 1, 0, 1, 0)
 end
 
-local function PaintSlot(slot, seal, dim)
+-- mode: "active", "preview", "idle" (greyed) or "missing" (red)
+local function PaintSlot(slot, seal, mode)
     slot.seal = seal
-    ns.PaintSide(slot.left, seal, nil, dim)
-    ns.PaintSide(slot.right, seal, nil, dim)
+    ns.PaintSide(slot.left, seal, nil, mode == "idle", nil, mode == "missing")
+    ns.PaintSide(slot.right, seal, nil, mode == "idle", nil, mode == "missing")
 end
 
 --------------------------------------------------------------------------
@@ -407,10 +424,10 @@ local function FinishAnim()
     ResetSlot(cur)
 end
 
-local function SwapTo(seal, dim, animate)
+local function SwapTo(seal, mode, animate)
     FinishAnim()
     if cur:IsShown() and cur.seal == seal then
-        PaintSlot(cur, seal, dim)   -- same Seal: only the look changes (colour, style, dimmed)
+        PaintSlot(cur, seal, mode)   -- same Seal: only the look changes (colour, style, dimmed)
         return
     end
     local kind = ns.db.animation
@@ -419,13 +436,13 @@ local function SwapTo(seal, dim, animate)
         old, cur = cur, old
         old:SetFrameLevel(display:GetFrameLevel() + 1)
         cur:SetFrameLevel(display:GetFrameLevel() + 2)
-        PaintSlot(cur, seal, dim)
+        PaintSlot(cur, seal, mode)
         cur:Show()
         if hadOld then old:Show() else old:Hide() end
         anim = { t = 0, dur = math.max(0.05, ns.db.animTime), kind = kind, hasOld = hadOld }
         ApplyAnim(0)
     else
-        PaintSlot(cur, seal, dim)
+        PaintSlot(cur, seal, mode)
         ResetSlot(cur)
         cur:Show()
         old:Hide()
@@ -436,8 +453,15 @@ end
 -- Countdown, pulse and expiry. The OnUpdate script only exists while it has work to do.
 --------------------------------------------------------------------------
 
+local flare   -- { t } while the "Judgement is ready" flare plays
+
 local function UpdateTimer()
     local db = ns.db
+    if ns.mode == "missing" then
+        timerText:Hide()
+        display:SetAlpha((ns.baseAlpha or 1) * (0.35 + 0.5 * (math.sin(GetTime() * 5) + 1) / 2))
+        return
+    end
     if ns.mode ~= "active" or not state.seal then
         timerText:Hide()
         if not anim then display:SetAlpha(ns.baseAlpha or 1) end
@@ -468,7 +492,23 @@ local function StopTicker()
     end
 end
 
+-- true while the OnUpdate script has something to do
+local function Busy()
+    return (anim or flare or state.seal or ns.mode == "missing") and true or false
+end
+
 local function Tick(_, elapsed)
+    if flare then
+        flare.t = flare.t + elapsed
+        local p = flare.t / FLARE_TIME
+        if p >= 1 then
+            flare = nil
+            if not anim then ResetSlot(cur) end
+        elseif not anim then
+            -- two swells, the second one weaker
+            SetSlotTransform(cur, 1, 1, 0, 1, math.abs(math.sin(p * 2 * math.pi)) * (1 - 0.5 * p))
+        end
+    end
     if anim then
         anim.t = anim.t + elapsed
         local p = anim.t / anim.dur
@@ -485,13 +525,15 @@ local function Tick(_, elapsed)
             else
                 UpdateTimer()
             end
+        elseif ns.mode == "missing" then
+            UpdateTimer()
         end
     end
-    if not anim and not state.seal then StopTicker() end
+    if not Busy() then StopTicker() end
 end
 
 local function EnsureTicker()
-    if (anim or state.seal) and display:IsShown() and not ticking then
+    if Busy() and display:IsShown() and not ticking then
         ticking = true
         tickAcc = 0
         display:SetScript("OnUpdate", Tick)
@@ -502,13 +544,34 @@ end
 -- Deciding what to show
 --------------------------------------------------------------------------
 
+-- "No Seal" warning: in combat, alive, a Paladin, and we are sure there is no Seal. It waits a moment, so
+-- recasting a Seal that has just run out does not flash red.
+local function MissingSeal()
+    if not (ns.db.missingWarn and state.inCombat and state.known) or state.seal
+        or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
+        or (UnitClass and select(2, UnitClass("player")) ~= "PALADIN") then
+        state.missingSince = nil
+        return false
+    end
+    if not state.missingSince then
+        local since = GetTime()
+        state.missingSince = since
+        C_Timer.After(MISSING_DELAY + 0.05, function()
+            if state.missingSince == since then ns.ApplyVisual(true) end
+        end)
+    end
+    return GetTime() - state.missingSince >= MISSING_DELAY
+end
+
 -- animate: play the swap animation if the Seal changes
 function ns.ApplyVisual(animate)
     local db = ns.db
     if not db then return end
     if state.seal and GetTime() >= state.expires then state.seal = nil end
+    local missing = MissingSeal()
     if not db.enabled then
         FinishAnim()
+        flare = nil
         StopTicker()
         display:Hide()
         cur:Hide()
@@ -516,10 +579,14 @@ function ns.ApplyVisual(animate)
     end
 
     local seal, mode
-    if ns.preview then
+    if ns.testMissing then
+        seal, mode = state.lastSeal or "RIGHTEOUSNESS", "missing"
+    elseif ns.preview then
         seal, mode = ns.preview, "preview"
     elseif state.seal then
         seal, mode = state.seal, "active"
+    elseif missing then
+        seal, mode = state.lastSeal or "RIGHTEOUSNESS", "missing"
     elseif db.showIdle and state.lastSeal then
         seal, mode = state.lastSeal, "idle"
     elseif ns.optionsOpen and not db.locked then
@@ -532,6 +599,7 @@ function ns.ApplyVisual(animate)
     dragText:SetShown(unlocked and ns.optionsOpen and true or false)
     dragBorder:SetShown(unlocked and ns.optionsOpen and true or false)
 
+    if mode ~= "active" and mode ~= "preview" then flare = nil end
     if not seal then
         FinishAnim()
         StopTicker()
@@ -542,7 +610,7 @@ function ns.ApplyVisual(animate)
 
     local wasShown = display:IsShown()
     display:Show()
-    SwapTo(seal, mode == "idle", animate and true or false)
+    SwapTo(seal, mode, animate and true or false)
     if not wasShown and not anim then ResetSlot(cur) end
     ns.baseAlpha = db.alpha * (mode == "idle" and db.idleAlpha or 1)
     display:SetAlpha(ns.baseAlpha)
@@ -577,6 +645,33 @@ function ns.PreviewNext()
     for i, seal in ipairs(ns.SEAL_ORDER) do if seal == from then index = i end end
     ns.preview = ns.SEAL_ORDER[index % #ns.SEAL_ORDER + 1]
     ns.ApplyVisual(true)
+end
+
+-- The Seal's crescents flare up: Judgement is ready again
+function ns.Flare()
+    if not display:IsShown() or (ns.mode ~= "active" and ns.mode ~= "preview") then return end
+    flare = { t = 0 }
+    EnsureTicker()
+end
+
+-- "Test" buttons in the options
+function ns.TestFlare()
+    ns.testMissing = nil
+    ns.preview = ns.preview or state.seal or state.lastSeal or "RIGHTEOUSNESS"
+    ns.ApplyVisual(false)
+    ns.Flare()
+end
+
+function ns.TestMissing()
+    local token = {}
+    ns.testMissing = token
+    ns.ApplyVisual(false)
+    C_Timer.After(3, function()
+        if ns.testMissing == token then
+            ns.testMissing = nil
+            ns.ApplyVisual(false)
+        end
+    end)
 end
 
 display:SetScript("OnDragStart", function(self)
@@ -625,11 +720,57 @@ local function SealOfCast(spellID)
     return seal or nil
 end
 
+--------------------------------------------------------------------------
+-- Judgement ready: this client hides real cooldowns from addons in combat, so a timer of our own starts
+-- when you cast Judgement. If the real cooldown can be read, its length replaces the setting.
+--------------------------------------------------------------------------
+
+local JUDGEMENT_ID = 20271
+local judgementCast   -- a new table for every cast, so an older timer cannot fire for a newer cast
+
+local function IsJudgement(spellID)
+    if type(spellID) ~= "number" or Secret(spellID) then return false end
+    return spellID == JUDGEMENT_ID or SpellName(spellID) == "Judgement"
+end
+
+local function LearnJudgementCooldown(spellID)
+    if not (C_Spell and C_Spell.GetSpellCooldown) then return end
+    local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
+    if not ok or Secret(info) or type(info) ~= "table" then return end
+    local duration = info.duration
+    if Secret(duration) or type(duration) ~= "number" then return end
+    -- shorter answers are the global cooldown
+    if duration >= MIN_JUDGEMENT_CD and duration <= MAX_JUDGEMENT_CD and duration ~= ns.db.judgementCD then
+        ns.db.judgementCD = duration
+        if ns.RefreshOptions then ns.RefreshOptions() end
+    end
+end
+
+local function OnJudgement(spellID)
+    local cast = { at = GetTime() }
+    judgementCast = cast
+    local function check()
+        if judgementCast ~= cast then return end
+        local left = cast.at + ns.db.judgementCD - GetTime()
+        if left > 0.02 then C_Timer.After(left, check) return end   -- the length was learned meanwhile
+        judgementCast = nil
+        if ns.db.judgementGlow and ns.mode == "active" then ns.Flare() end
+    end
+    C_Timer.After(0.2, function()
+        pcall(LearnJudgementCooldown, spellID)
+        check()
+    end)
+end
+
 local SignalsSayGoneProbe   -- set below (the purge check), used right after a cast to learn the signals
 
 local function OnCast(spellID)
     local seal = SealOfCast(spellID)
-    if not seal then return end
+    if not seal then
+        if IsJudgement(spellID) then OnJudgement(spellID) end
+        return
+    end
+    state.known = true
     state.seal, state.lastSeal = seal, seal
     state.spellID = spellID
     state.buffSeen, state.judgementSeen = false, false
@@ -673,6 +814,7 @@ end
 local function SyncFromAura()
     local ok, seal, expires, duration = ReadSealAura()
     if not ok then return end
+    state.known = true
     local db = ns.db
     if duration and db.learnDuration then
         local learned = math.floor(duration + 0.5)
@@ -726,8 +868,6 @@ end
 -- its "no" counts: a buff can have another ID than its spell, and some fights may hide more than others.
 -- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
 --------------------------------------------------------------------------
-
-local JUDGEMENT_ID = 20271
 
 local function JudgementState()
     -- returns "yes" (usable, or only short of mana), "no" (unusable), or nil (cannot tell)
@@ -830,6 +970,7 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_DEAD")
+events:RegisterEvent("PLAYER_ALIVE")
 events:RegisterEvent("SPELL_UPDATE_USABLE")
 if events.RegisterUnitEvent then
     events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
@@ -851,13 +992,22 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- a new fight: both signals must show the Seal again before they may clear it
         state.buffSeen, state.judgementSeen = false, false
-        if ns.db then ns.QueueCombatCheck() end
+        state.inCombat = true
+        if ns.db then
+            ns.QueueCombatCheck()
+            if not state.seal then ns.ApplyVisual(true) end
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
+        state.inCombat = false
+        if ns.db and not state.seal then ns.ApplyVisual(false) end
         QueueSync(0.5)
     elseif event == "PLAYER_ENTERING_WORLD" then
+        state.inCombat = InCombatLockdown() and true or false
         QueueSync(1)
     elseif event == "PLAYER_DEAD" then
         state.seal = nil
+        if ns.db then ns.ApplyVisual(false) end
+    elseif event == "PLAYER_ALIVE" then
         if ns.db then ns.ApplyVisual(false) end
     elseif event == "ADDON_LOADED" and arg1 == ADDON then
         InitDB()

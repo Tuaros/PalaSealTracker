@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: PalaSealTracker
-## Notes: Glowing crescents on each side of your character in the colour of your active Paladin Seal (12 styles incl. radiant, runic, wing, chains, blades, thorns, shield, crystal, bone and bone skull, optional flames, custom colours, swap animations). Options: /pst
+## Notes: Glowing crescents on each side of your character in the colour of your active Paladin Seal (19 styles, optional flames, custom colours, swap animations, a warning when you fight without a Seal and a glow when Judgement is ready). Options: /pst
 ## Author: Goldpress
-## Version: 1.3.1
+## Version: 1.4.0
 ## SavedVariables: PalaSealTrackerDB
 
 Core.lua

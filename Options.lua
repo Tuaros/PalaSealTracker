@@ -146,6 +146,7 @@ end
 local ROW_H = 62
 
 local function AfterStyleChange(seal)
+    ns.testMissing = nil
     ns.preview = seal          -- show the change on screen right away
     ns.Refresh()
     ns.RefreshOptions()
@@ -201,7 +202,7 @@ local function SealRow(parent, seal, y)
         DB().flames[seal] = self:GetChecked() and true or false
         AfterStyleChange(seal)
     end)
-    Tooltip(flames, "Flames", "Adds flames in the Seal's colour around any style. (Holy Flame always burns.)")
+    Tooltip(flames, "Flames", "Adds flames in the Seal's colour around any style. (Holy Flame and Bone Thorns always burn.)")
 
     local swatch = CreateFrame("Button", nil, row, "BackdropTemplate")
     swatch:SetSize(20, 20)
@@ -363,6 +364,22 @@ local function Build()
     y = y - 40
 
     y = y - 6
+    Heading(content, "Alerts", y); y = y - 30
+    Check(content, "Warn when no Seal in combat", 8, y, "missingWarn", "The crescents blink red when you are in combat without a Seal.")
+    local testMissing = Button(content, "Test", 60, function() ns.TestMissing() end)
+    testMissing:SetPoint("TOPLEFT", content, "TOPLEFT", COL2 + 4, y - 1)
+    Tooltip(testMissing, "Test", "Shows the red warning for 3 seconds.")
+    y = y - 26
+    Check(content, "Glow when Judgement is ready", 8, y, "judgementGlow", "The crescents flare up when Judgement can be used again, while a Seal is active.")
+    local testFlare = Button(content, "Test", 60, function() ns.TestFlare() end)
+    testFlare:SetPoint("TOPLEFT", content, "TOPLEFT", COL2 + 4, y - 1)
+    Tooltip(testFlare, "Test", "Plays the glow once.")
+    y = y - 40
+    local judgementSlider = Slider(content, "Judgement cooldown", 8, y, 5, 15, 0.5, function() return DB().judgementCD end,
+        function(v) DB().judgementCD = v end, function(v) return string.format("%.1f sec", v) end)
+    Tooltip(judgementSlider, "Judgement cooldown", "The game hides real cooldowns from addons in combat, so a timer is used. Set it to the cooldown in your Judgement tooltip.")
+    y = y - 50
+
     Heading(content, "Seal timer", y); y = y - 30
     Check(content, "Learn duration from buff", 8, y, "learnDuration", "Out of combat the addon reads your real Seal buff and uses its duration for the timer, so the timer matches your server without guessing.")
     Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. The combat log is blocked on this server, so it watches Judgement (which needs a Seal) and your Seal buff instead. Each check first learns whether it works on this client and is only used once it has proved itself.")
@@ -445,7 +462,7 @@ local function Build()
     end)
     panel:SetScript("OnHide", function()
         ns.optionsOpen = false
-        ns.preview = nil
+        ns.preview, ns.testMissing = nil, nil
         ns.ApplyVisual(false)
     end)
 end
