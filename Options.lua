@@ -140,7 +140,7 @@ end
 --------------------------------------------------------------------------
 -- One row per Seal (two lines):
 --   picture | Seal name                            [Default]
---           | [<] style name [>]   [x] Flames   colour
+--           | [style name  v]   [x] Flames   colour
 --------------------------------------------------------------------------
 
 local ROW_H = 62
@@ -150,6 +150,77 @@ local function AfterStyleChange(seal)
     ns.preview = seal          -- show the change on screen right away
     ns.Refresh()
     ns.RefreshOptions()
+end
+
+-- The list of styles: one shared window with every style drawn in the Seal's colour. Built when first used.
+local styleList
+
+local function BuildStyleList()
+    local COLS, CELL_W, CELL_H = 2, 168, 44
+    local lines = math.ceil(#ns.STYLES / COLS)
+    local list = CreateFrame("Frame", "PalaSealTrackerStyleList", panel, "BackdropTemplate")
+    list:SetFrameStrata("FULLSCREEN_DIALOG")
+    list:SetClampedToScreen(true)
+    list:EnableMouse(true)
+    list:SetSize(COLS * CELL_W + 16, lines * CELL_H + 16)
+    list:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
+    list:SetBackdropColor(0.05, 0.05, 0.08, 0.97)
+    list:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.6)
+    list:Hide()
+
+    -- a click anywhere else closes the list
+    local catcher = CreateFrame("Button", nil, list)
+    catcher:SetFrameStrata("FULLSCREEN")
+    catcher:SetAllPoints(UIParent)
+    catcher:RegisterForClicks("AnyUp")
+    catcher:SetScript("OnClick", function() list:Hide() end)
+
+    list.entries = {}
+    for i, style in ipairs(ns.STYLES) do
+        -- filled column by column, so it reads from top to bottom
+        local col, line = math.floor((i - 1) / lines), (i - 1) % lines
+        local entry = CreateFrame("Button", nil, list)
+        entry:SetSize(CELL_W, CELL_H)
+        entry:SetPoint("TOPLEFT", list, "TOPLEFT", 8 + col * CELL_W, -8 - line * CELL_H)
+        local chosen = entry:CreateTexture(nil, "BACKGROUND")
+        chosen:SetAllPoints()
+        chosen:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.22)
+        local hover = entry:CreateTexture(nil, "HIGHLIGHT")
+        hover:SetAllPoints()
+        hover:SetColorTexture(1, 1, 1, 0.12)
+        local pic = CreateFrame("Frame", nil, entry)
+        pic:SetSize(52, 40)
+        pic:SetPoint("LEFT", entry, "LEFT", 2, 0)
+        entry.left, entry.right = ns.NewSide(pic, true), ns.NewSide(pic, false)
+        ns.PlaceSide(entry.left, pic, 40, 2)
+        ns.PlaceSide(entry.right, pic, 40, 2)
+        local label = entry:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        label:SetPoint("LEFT", pic, "RIGHT", 8, 0)
+        label:SetText(style.label)
+        entry.chosen, entry.key = chosen, style.key
+        entry:SetScript("OnClick", function()
+            DB().styles[list.seal] = style.key
+            list:Hide()
+            AfterStyleChange(list.seal)
+        end)
+        list.entries[i] = entry
+    end
+    return list
+end
+
+local function ToggleStyleList(button, seal)
+    if not styleList then styleList = BuildStyleList() end
+    if styleList:IsShown() and styleList.seal == seal then styleList:Hide() return end
+    styleList.seal = seal
+    local current = ns.Theme(seal)
+    for _, entry in ipairs(styleList.entries) do
+        ns.PaintSide(entry.left, seal, entry.key)
+        ns.PaintSide(entry.right, seal, entry.key)
+        entry.chosen:SetShown(entry.key == current)
+    end
+    styleList:ClearAllPoints()
+    styleList:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -2)
+    styleList:Show()
 end
 
 local function SealRow(parent, seal, y)
@@ -181,20 +252,19 @@ local function SealRow(parent, seal, y)
     reset:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -4)
     Tooltip(reset, "Default", "Puts this Seal back to its own colour and thematic style.")
 
-    -- style picker: < name >
-    local prev = Button(row, "<", 24, function() ns.StepStyle(seal, -1); AfterStyleChange(seal) end)
-    prev:SetPoint("BOTTOMLEFT", pic, "BOTTOMRIGHT", 6, 2)
-    local styleText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    styleText:SetWidth(86)
-    styleText:SetPoint("LEFT", prev, "RIGHT", 2, 0)
-    local nextButton = Button(row, ">", 24, function() ns.StepStyle(seal, 1); AfterStyleChange(seal) end)
-    nextButton:SetPoint("LEFT", styleText, "RIGHT", 2, 0)
-    Tooltip(prev, "Style", "Previous style for this Seal.")
-    Tooltip(nextButton, "Style", "Next style for this Seal.")
+    -- style: opens the list of all styles
+    local picker = Button(row, "", 146, function(self) ToggleStyleList(self, seal) end)
+    picker:SetPoint("BOTTOMLEFT", pic, "BOTTOMRIGHT", 6, 2)
+    local arrow = picker:CreateTexture(nil, "OVERLAY")
+    arrow:SetTexture("Interface\\Buttons\\UI-ScrollBar-ScrollDownButton-Up")
+    arrow:SetTexCoord(0.2, 0.8, 0.25, 0.75)
+    arrow:SetSize(14, 12)
+    arrow:SetPoint("RIGHT", picker, "RIGHT", -6, 0)
+    Tooltip(picker, "Style", "Click to choose a style from the list.")
 
     local flames = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
     flames:SetSize(22, 22)
-    flames:SetPoint("LEFT", nextButton, "RIGHT", 8, 0)
+    flames:SetPoint("LEFT", picker, "RIGHT", 8, 0)
     local flamesText = flames:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     flamesText:SetPoint("LEFT", flames, "RIGHT", 0, 0)
     flamesText:SetText("Flames")
@@ -228,7 +298,7 @@ local function SealRow(parent, seal, y)
         ns.PaintSide(left, seal)
         ns.PaintSide(right, seal)
         local style = ns.STYLE_BY_KEY[ns.Theme(seal)]
-        styleText:SetText(style.label)
+        picker:SetText(style.label)
         flames:SetChecked(ns.Flames(seal) or style.builtInFlames)
         if style.builtInFlames then flames:Disable() else flames:Enable() end
         swatch:SetBackdropColor(ns.Color(seal))
@@ -462,6 +532,7 @@ local function Build()
     end)
     panel:SetScript("OnHide", function()
         ns.optionsOpen = false
+        if styleList then styleList:Hide() end
         ns.preview, ns.testMissing = nil, nil
         ns.ApplyVisual(false)
     end)

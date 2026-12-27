@@ -190,13 +190,6 @@ function ns.Flames(seal)
     return value and true or false
 end
 
--- Next / previous style for a Seal (the arrows in the options)
-function ns.StepStyle(seal, delta)
-    local index = STYLE_BY_KEY[ns.Theme(seal)].index
-    index = (index - 1 + delta) % #ns.STYLES + 1
-    ns.db.styles[seal] = ns.STYLES[index].key
-end
-
 function ns.Color(seal)
     local custom = ns.db and ns.db.colors[seal]
     if type(custom) == "table" and custom[1] and custom[2] and custom[3] then

@@ -28,7 +28,7 @@ check(ns.Theme("JUSTICE") == "chain" and ns.Theme("FURY") == "shield" and ns.Fla
 local seen = {}
 for _, seal in ipairs(ns.SEAL_ORDER) do
   for i = 1, #ns.STYLES do
-    ns.StepStyle(seal, 1); seen[ns.Theme(seal)] = true
+    PalaSealTrackerDB.styles[seal] = ns.STYLES[i].key; seen[ns.Theme(seal)] = true
     for _, f in ipairs({true, false}) do
       PalaSealTrackerDB.flames[seal] = f
       ns.preview = seal; ns.Refresh()
@@ -37,8 +37,7 @@ for _, seal in ipairs(ns.SEAL_ORDER) do
   PalaSealTrackerDB.styles[seal] = nil; PalaSealTrackerDB.flames[seal] = nil
 end
 local count = 0 for _ in pairs(seen) do count = count + 1 end
-check(count == #ns.STYLES and #ns.STYLES == 19, "all 19 styles reachable with the arrows and drawable")
-ns.StepStyle("JUSTICE", -1); check(ns.Theme("JUSTICE") == "wing", "previous-style arrow")
+check(count == #ns.STYLES and #ns.STYLES == 19, "all 19 styles drawable")
 PalaSealTrackerDB.styles.JUSTICE = nil
 ns.preview = nil; ns.Refresh()
 check(not display:IsShown(), "hidden with no seal")
@@ -262,5 +261,24 @@ ns.TestMissing(); check(ns.mode == "missing", "warning test button"); tick(4); c
 ns.TestFlare(); check(flares == 5 and display.scripts.OnUpdate, "glow test button"); tick(2)
 check(display.scripts.OnUpdate == nil, "loop stops after the glow")
 SlashCmdList.PALASEALTRACKER("")
+-- ===== the style list =====
+wipe(PalaSealTrackerDB.styles)
+SlashCmdList.PALASEALTRACKER("")
+if PalaSealTrackerStyleList:IsShown() then PalaSealTrackerStyleList:Hide() end
+local pickers = {}
+for _, f in ipairs(AllFrames) do if f.kind == "Button" and f.text == ns.STYLE_BY_KEY[ns.Theme("JUSTICE")].label then pickers[#pickers + 1] = f end end
+check(#pickers == 1, "Justice has one style button showing its style")
+pickers[1]:Click()
+local list = PalaSealTrackerStyleList
+check(list:IsShown() and list.seal == "JUSTICE" and #list.entries == #ns.STYLES, "the button opens a list of every style")
+local marked = {}
+for _, e in ipairs(list.entries) do if e.chosen:IsShown() then marked[#marked + 1] = e.key end end
+check(#marked == 1 and marked[1] == "chain", "current style is marked")
+list.entries[ns.STYLE_BY_KEY.holycross.index]:Click()
+check(PalaSealTrackerDB.styles.JUSTICE == "holycross" and not list:IsShown() and ns.preview == "JUSTICE", "choosing sets the style, closes the list and previews it")
+check(pickers[1].text == "Holy Cross", "button shows the new style")
+pickers[1]:Click(); pickers[1]:Click(); check(not list:IsShown(), "second click closes the list")
+pickers[1]:Click(); SlashCmdList.PALASEALTRACKER("")
+check(not list:IsShown(), "closing the options closes the list")
 print("ALL TESTS PASSED")
 ''')
