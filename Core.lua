@@ -1,0 +1,898 @@
+--------------------------------------------------------------------------
+-- PalaSealTracker: two glowing crescents, one on each side of your character, in the colour of your
+-- active Paladin Seal (Seal - Character - Seal).
+--
+-- How the Seal is found
+--   The Seal is detected from your own successful casts (UNIT_SPELLCAST_SUCCEEDED): casting a Seal
+--   shows it and starts its timer, casting it again restarts the timer. This client does not let addons
+--   read buffs reliably in combat, so in combat the timer decides when the Seal ends. Out of combat the
+--   real buff is read after every change: that corrects the timer, notices a Seal that was cancelled,
+--   and learns the true Seal duration, so the next in-combat timer uses it.
+--
+-- Why it is light
+--   There is no loop that runs all the time. The only OnUpdate script runs while a Seal is active (to
+--   count down) or while a swap animation plays, and it switches itself off afterwards. Nothing scans
+--   party members, nameplates, bags or the combat log.
+--------------------------------------------------------------------------
+
+local ADDON, ns = ...
+PalaSealTracker = ns   -- handy for /dump while testing
+
+local MEDIA = "Interface\\AddOns\\PalaSealTracker\\Media\\"
+
+ns.SEAL_ORDER = { "RIGHTEOUSNESS", "COMMAND", "CRUSADER", "JUSTICE", "WISDOM", "LIGHT", "FURY" }
+
+ns.SEAL_LABELS = {
+    RIGHTEOUSNESS = "Seal of Righteousness",
+    COMMAND       = "Seal of Command",
+    CRUSADER      = "Seal of the Crusader",
+    JUSTICE       = "Seal of Justice",
+    WISDOM        = "Seal of Wisdom",
+    LIGHT         = "Seal of Light",
+    FURY          = "Seal of Fury",
+}
+
+local SEAL_FILES = {
+    RIGHTEOUSNESS = "righteousness", COMMAND = "command", CRUSADER = "crusader", JUSTICE = "justice",
+    WISDOM = "wisdom", LIGHT = "light", FURY = "fury",
+}
+
+ns.DEFAULT_COLORS = {
+    RIGHTEOUSNESS = { 1.00, 0.85, 0.10 },  -- gold
+    COMMAND       = { 0.90, 0.10, 0.10 },  -- red
+    CRUSADER      = { 1.00, 0.55, 0.00 },  -- orange
+    JUSTICE       = { 0.20, 0.40, 1.00 },  -- blue
+    WISDOM        = { 0.60, 0.20, 1.00 },  -- purple
+    LIGHT         = { 1.00, 1.00, 1.00 },  -- white
+    FURY          = { 0.80, 0.20, 0.60 },  -- magenta
+}
+
+-- Crescent styles. perSeal styles carry the Seal's own symbol (one picture per Seal); the others are
+-- shared by all Seals and coloured by the Seal colour. "builtInFlames" styles already burn, so the
+-- Flames option does nothing for them.
+ns.STYLES = {
+    { key = "simple",    label = "Simple",     perSeal = true, fire = "_simple_glow", core = "_simple_core" },
+    { key = "holyflame", label = "Holy Flame", perSeal = true, fire = "_flame_fire", metal = "_flame_metal", core = "_flame_core", builtInFlames = true },
+    { key = "radiant",   label = "Radiant" },
+    { key = "runic",     label = "Runic",   metal = true },
+    { key = "wing",      label = "Wing" },
+    { key = "chain",     label = "Chains",  metal = true },
+    { key = "blades",    label = "Blades",  metal = true },
+    { key = "thorns",    label = "Thorns",  metal = true },
+    { key = "shield",    label = "Shield",  metal = true },
+    { key = "crystal",   label = "Crystal" },
+    -- from SealGlow; with Flames on these use their own burning versions instead of the flames overlay
+    { key = "bone",      label = "Bone",      metal = true, flameVariant = true },
+    { key = "boneskull", label = "Bone Skull", metal = true, flameVariant = true },
+}
+local STYLE_BY_KEY = {}
+for index, style in ipairs(ns.STYLES) do style.index = index; STYLE_BY_KEY[style.key] = style end
+ns.STYLE_BY_KEY = STYLE_BY_KEY
+
+-- The look each Seal starts with, chosen to fit what the Seal does
+ns.THEMATIC = {
+    RIGHTEOUSNESS = { style = "radiant",   flames = false },  -- holy damage on every swing: radiant light
+    CRUSADER      = { style = "holyflame", flames = true  },  -- the crusader's burning cross
+    FURY          = { style = "shield",    flames = false },  -- absorb shield and taunt: a shield with a barrier
+    COMMAND       = { style = "blades",    flames = false },  -- an extra weapon hit: a fan of blades
+    JUSTICE       = { style = "chain",     flames = false },  -- stuns and slows: chains of justice
+    LIGHT         = { style = "wing",      flames = false },  -- heals: angelic wings
+    WISDOM        = { style = "runic",     flames = false },  -- restores mana: arcane runes
+}
+
+ns.ANIMATIONS = {
+    { key = "none",  label = "None" },
+    { key = "fade",  label = "Crossfade" },
+    { key = "zoom",  label = "Zoom" },
+    { key = "flip",  label = "Flip" },
+    { key = "slide", label = "Sweep in" },
+    { key = "flash", label = "Flash" },
+}
+
+-- Spell IDs of every Seal rank we know of. A rank that is not listed is matched by its name instead.
+local SEAL_SPELL_IDS = {
+    [20375] = "COMMAND", [20915] = "COMMAND", [20918] = "COMMAND", [20919] = "COMMAND", [20920] = "COMMAND", [20921] = "COMMAND",
+    [21084] = "RIGHTEOUSNESS", [20287] = "RIGHTEOUSNESS", [20288] = "RIGHTEOUSNESS", [20289] = "RIGHTEOUSNESS",
+    [20290] = "RIGHTEOUSNESS", [20291] = "RIGHTEOUSNESS", [20292] = "RIGHTEOUSNESS", [20293] = "RIGHTEOUSNESS",
+    [21082] = "CRUSADER", [20162] = "CRUSADER", [20305] = "CRUSADER", [20306] = "CRUSADER", [20307] = "CRUSADER", [20308] = "CRUSADER",
+    [20164] = "JUSTICE", [20165] = "LIGHT", [20166] = "WISDOM",
+    [1311649] = "FURY", [1311656] = "FURY", [20163] = "FURY", [20419] = "FURY", [20420] = "FURY",
+    [20421] = "FURY", [20422] = "FURY", [20423] = "FURY",
+}
+
+local SEAL_NAMES = {
+    ["seal of righteousness"] = "RIGHTEOUSNESS", ["seal of command"] = "COMMAND",
+    ["seal of the crusader"] = "CRUSADER", ["seal of crusader"] = "CRUSADER", ["seal of justice"] = "JUSTICE",
+    ["seal of light"] = "LIGHT", ["seal of wisdom"] = "WISDOM", ["seal of fury"] = "FURY",
+}
+
+ns.DEFAULTS = {
+    enabled = true, locked = true,
+    size = 220, gap = 70, alpha = 1, x = 0, y = -10,
+    showIdle = false, idleAlpha = 0.35,
+    showTimer = true, warnPulse = true, warnSeconds = 5,
+    duration = 30, learnDuration = true, combatCheck = true,
+    minimap = true, minimapAngle = 200,
+    animation = "fade", animTime = 0.35,
+    styles = {}, flames = {}, colors = {},
+    optWidth = 480, optHeight = 620,
+}
+local DEFAULTS = ns.DEFAULTS
+local MIN_DURATION, MAX_DURATION = 10, 120
+
+local state = { seal = nil, lastSeal = nil, expires = 0, castAt = 0, spellID = nil }
+ns.state = state
+
+--------------------------------------------------------------------------
+-- Settings
+--------------------------------------------------------------------------
+
+local function Secret(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+local function InitDB()
+    PalaSealTrackerDB = type(PalaSealTrackerDB) == "table" and PalaSealTrackerDB or {}
+    local db = PalaSealTrackerDB
+    db.judgementEnds = nil   -- removed option (Judgement does not end a Seal in WoW Forever)
+    db.combatAuras = nil     -- replaced by combatCheck
+    -- version 1.0 sizes were for a round emblem: start the crescents at their own default size
+    if not db.crescentVersion then
+        db.size, db.x, db.y, db.crescentVersion = nil, nil, nil, 1
+        if db.animation == "spin" then db.animation = nil end
+    end
+    for key, value in pairs(DEFAULTS) do
+        if db[key] == nil or type(db[key]) ~= type(value) then
+            db[key] = type(value) == "table" and {} or value
+        end
+    end
+    -- 1.1 had only "simple" / "detailed": keep the Seals that were switched to simple
+    if type(db.themes) == "table" then
+        db.styles = type(db.styles) == "table" and db.styles or {}
+        for seal, theme in pairs(db.themes) do
+            if theme == "simple" then db.styles[seal] = "simple" end
+        end
+        db.themes = nil
+    end
+    for seal, key in pairs(db.styles) do
+        if not STYLE_BY_KEY[key] then db.styles[seal] = nil end
+    end
+    ns.db = db
+end
+
+function ns.Theme(seal)
+    local key = ns.db and ns.db.styles[seal]
+    if key and STYLE_BY_KEY[key] then return key end
+    local thematic = ns.THEMATIC[seal]
+    return thematic and thematic.style or "simple"
+end
+
+function ns.Flames(seal)
+    local value = ns.db and ns.db.flames[seal]
+    if value == nil then
+        local thematic = ns.THEMATIC[seal]
+        value = thematic and thematic.flames or false
+    end
+    return value and true or false
+end
+
+-- Next / previous style for a Seal (the arrows in the options)
+function ns.StepStyle(seal, delta)
+    local index = STYLE_BY_KEY[ns.Theme(seal)].index
+    index = (index - 1 + delta) % #ns.STYLES + 1
+    ns.db.styles[seal] = ns.STYLES[index].key
+end
+
+function ns.Color(seal)
+    local custom = ns.db and ns.db.colors[seal]
+    if type(custom) == "table" and custom[1] and custom[2] and custom[3] then
+        return custom[1], custom[2], custom[3]
+    end
+    local c = ns.DEFAULT_COLORS[seal] or { 1, 1, 1 }
+    return c[1], c[2], c[3]
+end
+
+--------------------------------------------------------------------------
+-- One crescent ("side"): a stack of up to three textures
+--   fire  - tinted with the Seal colour, additive (flames or the soft glow)
+--   metal - the gold blade and medallion, normal blend, not tinted (detailed style only)
+--   core  - a lighter tint of the Seal colour, additive (white-hot lines and stars)
+--   flash - a spare copy of the fire layer, only used by the Flash animation
+--------------------------------------------------------------------------
+
+function ns.NewSide(parent, mirrored)
+    local side = { mirrored = mirrored }
+    side.flames = parent:CreateTexture(nil, "BORDER", nil, 0)
+    side.flamesCore = parent:CreateTexture(nil, "BORDER", nil, 2)
+    side.fire = parent:CreateTexture(nil, "ARTWORK", nil, 0)
+    side.metal = parent:CreateTexture(nil, "ARTWORK", nil, 2)
+    side.core = parent:CreateTexture(nil, "ARTWORK", nil, 4)
+    side.flash = parent:CreateTexture(nil, "ARTWORK", nil, 6)
+    side.flames:SetBlendMode("ADD")
+    side.flamesCore:SetBlendMode("ADD")
+    side.fire:SetBlendMode("ADD")
+    side.core:SetBlendMode("ADD")
+    side.flash:SetBlendMode("ADD")
+    side.metal:SetBlendMode("BLEND")
+    side.list = { side.flames, side.flamesCore, side.fire, side.metal, side.core, side.flash }
+    for _, tex in ipairs(side.list) do
+        if mirrored then tex:SetTexCoord(1, 0, 0, 1) else tex:SetTexCoord(0, 1, 0, 1) end
+    end
+    side.flash:Hide()
+    return side
+end
+
+-- style: a style key (nil = the Seal's own); flames: nil = the Seal's own setting
+function ns.PaintSide(side, seal, styleKey, dim, flames)
+    local file = SEAL_FILES[seal]
+    if not file then
+        for _, tex in ipairs(side.list) do tex:Hide() end
+        return
+    end
+    local style = STYLE_BY_KEY[styleKey or ns.Theme(seal)] or ns.STYLES[1]
+    if flames == nil then flames = ns.Flames(seal) end
+    flames = flames and not style.builtInFlames
+
+    local r, g, b = ns.Color(seal)
+    local lr, lg, lb = r + (1 - r) * 0.6, g + (1 - g) * 0.6, b + (1 - b) * 0.6
+    local fireFile, metalFile, coreFile
+    if style.perSeal then
+        fireFile = MEDIA .. file .. style.fire .. ".png"
+        coreFile = MEDIA .. file .. style.core .. ".png"
+        metalFile = style.metal and (MEDIA .. file .. style.metal .. ".png")
+    else
+        local base = MEDIA .. "style_" .. style.key .. ((flames and style.flameVariant) and "_flame" or "")
+        fireFile = base .. "_fire.png"
+        coreFile = base .. "_core.png"
+        metalFile = style.metal and (base .. "_metal.png")
+        if style.flameVariant then flames = false end   -- its own burning picture replaces the overlay
+    end
+
+    side.fire:SetTexture(fireFile)
+    side.core:SetTexture(coreFile)
+    side.flash:SetTexture(fireFile)
+    if metalFile then
+        side.metal:SetTexture(metalFile)
+        side.metal:SetVertexColor(1, 1, 1)
+        side.metal:SetDesaturated(dim and true or false)
+        side.metal:Show()
+    else
+        side.metal:Hide()
+    end
+    if flames then
+        side.flames:SetTexture(MEDIA .. "overlay_flames_fire.png")
+        side.flamesCore:SetTexture(MEDIA .. "overlay_flames_core.png")
+        side.flames:SetVertexColor(r, g, b)
+        side.flamesCore:SetVertexColor(lr, lg, lb)
+        side.flames:SetDesaturated(dim and true or false)
+        side.flamesCore:SetDesaturated(dim and true or false)
+        side.flames:Show()
+        side.flamesCore:Show()
+    else
+        side.flames:Hide()
+        side.flamesCore:Hide()
+    end
+    side.flash:SetVertexColor(lr, lg, lb)
+    side.fire:SetVertexColor(r, g, b)
+    side.core:SetVertexColor(lr, lg, lb)
+    side.fire:SetDesaturated(dim and true or false)
+    side.core:SetDesaturated(dim and true or false)
+    side.fire:Show()
+    side.core:Show()
+end
+
+-- Places a side's textures: h = crescent height, gap = distance from the centre to the crescent's inner
+-- edge. sx/sy scale it, out moves it further outward, flash = 0..1 strength of the Flash copy.
+function ns.PlaceSide(side, anchor, h, gap, sx, sy, out, flash)
+    local w = h / 2
+    local x = gap + w / 2 + (out or 0)
+    if side.mirrored then x = -x end
+    for _, tex in ipairs(side.list) do
+        tex:ClearAllPoints()
+        tex:SetPoint("CENTER", anchor, "CENTER", x, 0)
+        tex:SetSize(math.max(1, w * (sx or 1)), math.max(1, h * (sy or 1)))
+    end
+    if flash and flash > 0 then
+        local grow = 1 + 0.25 * flash
+        side.flash:SetSize(math.max(1, w * (sx or 1) * grow), math.max(1, h * (sy or 1) * grow))
+        side.flash:SetAlpha(flash)
+        side.flash:Show()
+    else
+        side.flash:Hide()
+    end
+end
+
+--------------------------------------------------------------------------
+-- The display: two "slots" (each a left + right crescent), so the old Seal can animate out while
+-- the new one comes in
+--------------------------------------------------------------------------
+
+local display = CreateFrame("Frame", "PalaSealTrackerFrame", UIParent)
+display:SetFrameStrata("MEDIUM")
+display:SetClampedToScreen(true)
+display:SetMovable(true)
+display:RegisterForDrag("LeftButton")
+display:Hide()
+ns.display = display
+
+local function NewSlot(level)
+    local slot = CreateFrame("Frame", nil, display)
+    slot:SetAllPoints()
+    slot:SetFrameLevel(display:GetFrameLevel() + level)
+    slot.left = ns.NewSide(slot, true)
+    slot.right = ns.NewSide(slot, false)
+    slot:Hide()
+    return slot
+end
+
+local cur, old = NewSlot(1), NewSlot(2)
+
+local overlay = CreateFrame("Frame", nil, display)
+overlay:SetAllPoints()
+overlay:SetFrameLevel(display:GetFrameLevel() + 6)
+
+local timerText = overlay:CreateFontString(nil, "OVERLAY")
+timerText:SetPoint("BOTTOM", display, "BOTTOM", 0, 0)
+timerText:Hide()
+
+local dragText = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+dragText:SetPoint("BOTTOM", display, "TOP", 0, 2)
+dragText:SetText("PalaSealTracker - drag me")
+dragText:Hide()
+
+local dragBorder = overlay:CreateTexture(nil, "BACKGROUND")
+dragBorder:SetAllPoints()
+dragBorder:SetColorTexture(1, 0.82, 0, 0.10)
+dragBorder:Hide()
+
+local function SetSlotTransform(slot, sx, sy, out, alpha, flash)
+    local db = ns.db
+    ns.PlaceSide(slot.left, slot, db.size, db.gap, sx, sy, out, flash)
+    ns.PlaceSide(slot.right, slot, db.size, db.gap, sx, sy, out, flash)
+    slot:SetAlpha(math.max(0, math.min(1, alpha or 1)))
+end
+
+local function ResetSlot(slot)
+    SetSlotTransform(slot, 1, 1, 0, 1, 0)
+end
+
+local function PaintSlot(slot, seal, dim)
+    slot.seal = seal
+    ns.PaintSide(slot.left, seal, nil, dim)
+    ns.PaintSide(slot.right, seal, nil, dim)
+end
+
+--------------------------------------------------------------------------
+-- Swap animations
+--------------------------------------------------------------------------
+
+local anim   -- { t, dur, kind, hasOld } while one is playing
+
+local function EaseOut(p) return 1 - (1 - p) ^ 3 end
+
+local function ApplyAnim(p)
+    local e = EaseOut(p)
+    local kind, size = anim.kind, ns.db.size
+    local oldAlpha = anim.hasOld and 1 or 0
+    if kind == "fade" then
+        SetSlotTransform(old, 1, 1, 0, oldAlpha * (1 - p))
+        SetSlotTransform(cur, 1, 1, 0, p)
+    elseif kind == "zoom" then
+        SetSlotTransform(old, 1 + 0.4 * e, 1 + 0.4 * e, 0, oldAlpha * (1 - e))
+        SetSlotTransform(cur, 0.3 + 0.7 * e, 0.3 + 0.7 * e, 0, e)
+    elseif kind == "flip" then
+        local c = math.cos(p * math.pi)
+        if c > 0 then
+            SetSlotTransform(old, c, 1, 0, oldAlpha)
+            SetSlotTransform(cur, 0.01, 1, 0, 0)
+        else
+            SetSlotTransform(old, 0.01, 1, 0, 0)
+            SetSlotTransform(cur, -c, 1, 0, 1)
+        end
+    elseif kind == "slide" then
+        -- the old crescents sweep outward and fade, the new ones sweep in from further out
+        SetSlotTransform(old, 1, 1, size * 0.5 * e, oldAlpha * (1 - e))
+        SetSlotTransform(cur, 1, 1, size * 0.5 * (1 - e), e)
+    elseif kind == "flash" then
+        SetSlotTransform(old, 1, 1, 0, oldAlpha * math.max(0, 1 - p * 3))
+        SetSlotTransform(cur, 1, 1, 0, math.min(1, p * 3), 1 - e)
+    end
+end
+
+local function FinishAnim()
+    if not anim then return end
+    anim = nil
+    old:Hide()
+    ResetSlot(old)
+    ResetSlot(cur)
+end
+
+local function SwapTo(seal, dim, animate)
+    FinishAnim()
+    if cur:IsShown() and cur.seal == seal then
+        PaintSlot(cur, seal, dim)   -- same Seal: only the look changes (colour, style, dimmed)
+        return
+    end
+    local kind = ns.db.animation
+    if animate and kind ~= "none" then
+        local hadOld = cur:IsShown() and cur.seal ~= nil
+        old, cur = cur, old
+        old:SetFrameLevel(display:GetFrameLevel() + 1)
+        cur:SetFrameLevel(display:GetFrameLevel() + 2)
+        PaintSlot(cur, seal, dim)
+        cur:Show()
+        if hadOld then old:Show() else old:Hide() end
+        anim = { t = 0, dur = math.max(0.05, ns.db.animTime), kind = kind, hasOld = hadOld }
+        ApplyAnim(0)
+    else
+        PaintSlot(cur, seal, dim)
+        ResetSlot(cur)
+        cur:Show()
+        old:Hide()
+    end
+end
+
+--------------------------------------------------------------------------
+-- Countdown, pulse and expiry. The OnUpdate script only exists while it has work to do.
+--------------------------------------------------------------------------
+
+local function UpdateTimer()
+    local db = ns.db
+    if ns.mode ~= "active" or not state.seal then
+        timerText:Hide()
+        if not anim then display:SetAlpha(ns.baseAlpha or 1) end
+        return
+    end
+    local left = state.expires - GetTime()
+    if db.showTimer and left > 0 then
+        timerText:SetText(left >= 10 and string.format("%d", math.floor(left)) or string.format("%.1f", left))
+        if left <= db.warnSeconds then timerText:SetTextColor(1, 0.3, 0.2) else timerText:SetTextColor(1, 1, 1) end
+        timerText:Show()
+    else
+        timerText:Hide()
+    end
+    local alpha = ns.baseAlpha or 1
+    if db.warnPulse and left <= db.warnSeconds then
+        alpha = alpha * (0.4 + 0.6 * (math.sin(GetTime() * 7) + 1) / 2)
+    end
+    display:SetAlpha(alpha)
+end
+
+local tickAcc = 0
+local ticking = false
+
+local function StopTicker()
+    if ticking then
+        display:SetScript("OnUpdate", nil)
+        ticking = false
+    end
+end
+
+local function Tick(_, elapsed)
+    if anim then
+        anim.t = anim.t + elapsed
+        local p = anim.t / anim.dur
+        if p >= 1 then FinishAnim() else ApplyAnim(p) end
+    end
+    tickAcc = tickAcc + elapsed
+    if tickAcc >= 0.05 then
+        tickAcc = 0
+        if state.seal then
+            if GetTime() >= state.expires then
+                state.seal = nil
+                ns.ApplyVisual(true)
+                if not display:IsShown() then return end
+            else
+                UpdateTimer()
+            end
+        end
+    end
+    if not anim and not state.seal then StopTicker() end
+end
+
+local function EnsureTicker()
+    if (anim or state.seal) and display:IsShown() and not ticking then
+        ticking = true
+        tickAcc = 0
+        display:SetScript("OnUpdate", Tick)
+    end
+end
+
+--------------------------------------------------------------------------
+-- Deciding what to show
+--------------------------------------------------------------------------
+
+-- animate: play the swap animation if the Seal changes
+function ns.ApplyVisual(animate)
+    local db = ns.db
+    if not db then return end
+    if state.seal and GetTime() >= state.expires then state.seal = nil end
+    if not db.enabled then
+        FinishAnim()
+        StopTicker()
+        display:Hide()
+        cur:Hide()
+        return
+    end
+
+    local seal, mode
+    if ns.preview then
+        seal, mode = ns.preview, "preview"
+    elseif state.seal then
+        seal, mode = state.seal, "active"
+    elseif db.showIdle and state.lastSeal then
+        seal, mode = state.lastSeal, "idle"
+    elseif ns.optionsOpen and not db.locked then
+        seal, mode = state.lastSeal or "RIGHTEOUSNESS", "idle"   -- something to drag into place
+    end
+    ns.mode = mode
+
+    local unlocked = not db.locked
+    display:EnableMouse(unlocked)
+    dragText:SetShown(unlocked and ns.optionsOpen and true or false)
+    dragBorder:SetShown(unlocked and ns.optionsOpen and true or false)
+
+    if not seal then
+        FinishAnim()
+        StopTicker()
+        cur:Hide()
+        display:Hide()
+        return
+    end
+
+    local wasShown = display:IsShown()
+    display:Show()
+    SwapTo(seal, mode == "idle", animate and true or false)
+    if not wasShown and not anim then ResetSlot(cur) end
+    ns.baseAlpha = db.alpha * (mode == "idle" and db.idleAlpha or 1)
+    display:SetAlpha(ns.baseAlpha)
+    UpdateTimer()
+    EnsureTicker()
+end
+
+function ns.ApplyLayout()
+    local db = ns.db
+    display:SetSize(2 * (db.gap + db.size / 2), db.size)
+    display:ClearAllPoints()
+    display:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
+    local fontSize = math.max(10, math.floor(db.size * 0.08 + 0.5))
+    timerText:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
+    if not anim then
+        ResetSlot(cur)
+        ResetSlot(old)
+    end
+end
+
+-- Repaint after a colour or style change (no animation)
+function ns.Refresh()
+    FinishAnim()
+    cur:Hide()
+    ns.ApplyVisual(false)
+end
+
+-- Options panel "Preview" button: show the next Seal with the chosen animation
+function ns.PreviewNext()
+    local from = ns.preview or (cur:IsShown() and cur.seal) or state.lastSeal
+    local index = 0
+    for i, seal in ipairs(ns.SEAL_ORDER) do if seal == from then index = i end end
+    ns.preview = ns.SEAL_ORDER[index % #ns.SEAL_ORDER + 1]
+    ns.ApplyVisual(true)
+end
+
+display:SetScript("OnDragStart", function(self)
+    if not ns.db.locked then self:StartMoving() end
+end)
+display:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local x, y = self:GetCenter()
+    local ux, uy = UIParent:GetCenter()
+    local scale = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    ns.db.x = math.floor(x * scale - ux + 0.5)
+    ns.db.y = math.floor(y * scale - uy + 0.5)
+    ns.ApplyLayout()
+    if ns.RefreshOptions then ns.RefreshOptions() end
+end)
+
+--------------------------------------------------------------------------
+-- Seal tracking
+--------------------------------------------------------------------------
+
+local typeCache = {}   -- spellID -> seal key or false
+
+local function SpellName(spellID)
+    local name
+    if C_Spell and C_Spell.GetSpellName then
+        local ok, result = pcall(C_Spell.GetSpellName, spellID)
+        if ok then name = result end
+    elseif GetSpellInfo then
+        local ok, result = pcall(GetSpellInfo, spellID)
+        if ok then name = result end
+    end
+    if type(name) == "string" and not Secret(name) then return name end
+end
+
+local function SealOfCast(spellID)
+    if type(spellID) ~= "number" or Secret(spellID) then return nil end
+    local cached = typeCache[spellID]
+    if cached ~= nil then return cached or nil end
+    local seal = SEAL_SPELL_IDS[spellID]
+    if not seal then
+        local name = SpellName(spellID)
+        if not name then return nil end   -- not loaded yet: do not remember a wrong answer
+        seal = SEAL_NAMES[name:lower()] or false
+    end
+    typeCache[spellID] = seal
+    return seal or nil
+end
+
+local SignalsSayGoneProbe   -- set below (the purge check), used right after a cast to learn the signals
+
+local function OnCast(spellID)
+    local seal = SealOfCast(spellID)
+    if not seal then return end
+    state.seal, state.lastSeal = seal, seal
+    state.spellID = spellID
+    state.castAt = GetTime()
+    state.expires = GetTime() + ns.db.duration
+    ns.ApplyVisual(true)
+    C_Timer.After(0.5, function() pcall(SignalsSayGoneProbe) end)
+end
+
+-- Reads the real Seal buff. Returns ok (false = could not tell), seal key or nil, expirationTime, duration.
+-- In combat only when "Check buffs in combat" is on; an unreadable (secret) buff makes it give up, so
+-- an unreadable buff list is never mistaken for "no Seal".
+local function ReadSealAura()
+    if InCombatLockdown() then return false end   -- in combat see the purge check below
+    for i = 1, 40 do
+        local name, expires, duration
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok then return false end
+            if type(aura) ~= "table" then break end
+            name, expires, duration = aura.name, aura.expirationTime, aura.duration
+        elseif UnitBuff then
+            local ok, auraName, _, _, _, auraDuration, auraExpires = pcall(UnitBuff, "player", i)
+            if not ok then return false end
+            if not auraName then break end
+            name, expires, duration = auraName, auraExpires, auraDuration
+        else
+            return false
+        end
+        if type(name) ~= "string" or Secret(name) then return false end
+        local seal = SEAL_NAMES[name:lower()]
+        if seal then
+            if type(expires) ~= "number" or Secret(expires) or expires <= 0 then expires = nil end
+            if type(duration) ~= "number" or Secret(duration) or duration <= 0 then duration = nil end
+            return true, seal, expires, duration
+        end
+    end
+    return true, nil, nil, nil
+end
+
+local function SyncFromAura()
+    local ok, seal, expires, duration = ReadSealAura()
+    if not ok then return end
+    local db = ns.db
+    if duration and db.learnDuration then
+        local learned = math.floor(duration + 0.5)
+        if learned >= MIN_DURATION and learned <= MAX_DURATION and learned ~= db.duration then
+            db.duration = learned
+            if ns.RefreshOptions then ns.RefreshOptions() end
+        end
+    end
+    if seal then
+        ns.LearnFromSeal()
+        local changed = seal ~= state.seal
+        if changed then state.castAt = GetTime() end
+        state.seal, state.lastSeal = seal, seal
+        state.expires = expires or ((not changed and state.expires > GetTime()) and state.expires) or (GetTime() + db.duration)
+        ns.ApplyVisual(changed)
+    else
+        ns.LearnFromNoSeal()
+        if state.seal and GetTime() - state.castAt > 1.5 then
+            state.seal = nil   -- cancelled or ran out
+            ns.ApplyVisual(true)
+        end
+    end
+end
+
+local syncQueued = false
+local function QueueSync(delay)
+    if syncQueued then return end
+    syncQueued = true
+    C_Timer.After(delay or 0.3, function()
+        syncQueued = false
+        local ok, err = pcall(SyncFromAura)
+        if not ok and not ns.syncErrorShown then
+            ns.syncErrorShown = true
+            print("|cfff5c542PalaSealTracker|r could not read your buffs: " .. tostring(err))
+        end
+    end)
+end
+
+--------------------------------------------------------------------------
+-- In-combat purge check
+--
+-- The combat log cannot be used on this server (SealGlow found that just registering for it makes the
+-- game block the addon), and the buff list is unreadable in combat. Two cheaper signals are used
+-- instead, each only after it has proved itself on this client:
+--   1. Judgement needs an active Seal: if it turns unusable (and not for lack of mana), the Seal is gone.
+--   2. Asking for the exact Seal buff by its spell ID: if that answer is readable in combat, a missing
+--      buff means the Seal is gone.
+-- "Proved" means: seen to say "Seal present" while we know a Seal is up, and (for Judgement) seen to say
+-- "no Seal" out of combat when the buff list confirms there is none. Until then nothing is cleared.
+-- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
+--------------------------------------------------------------------------
+
+local JUDGEMENT_ID = 20271
+
+local function JudgementState()
+    -- returns "yes" (usable, or only short of mana), "no" (unusable), or nil (cannot tell)
+    local fn = (C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell
+    if not fn then return nil end
+    if IsPlayerSpell and not IsPlayerSpell(JUDGEMENT_ID) then return nil end
+    local ok, usable, noMana = pcall(fn, JUDGEMENT_ID)
+    if not ok or Secret(usable) or Secret(noMana) then return nil end
+    if usable or noMana then return "yes" end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
+    return "no"
+end
+
+local function SealBuffState()
+    -- "yes" / "no" for the buff of the Seal we cast, or nil (cannot tell)
+    local id = state.spellID
+    if not id or not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return nil end
+    local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+    if not ok or Secret(aura) then return nil end
+    if type(aura) == "table" then return "yes" end
+    return "no"
+end
+
+-- learning: what each signal has been seen to do
+local learn = { judgementYes = false, judgementNo = false, buffYes = false }
+ns.learn = learn
+
+local function SignalsSayGone()
+    local sinceCast = GetTime() - state.castAt
+    local judgement, buff = JudgementState(), SealBuffState()
+    -- a "yes" only counts when seen IN combat: a signal that works out of combat but goes blind in
+    -- combat would otherwise look like a purge the moment a fight starts
+    if InCombatLockdown() then
+        if judgement == "yes" then learn.judgementYes = true end
+        if buff == "yes" then learn.buffYes = true; ns.db.buffSignalOK = true end
+        if learn.judgementYes and learn.judgementNo then ns.db.judgementSignalOK = true end
+    end
+    if sinceCast < 1.5 or not InCombatLockdown() then return false end
+    local judgementTrusted = ns.db.judgementSignalOK or (learn.judgementYes and learn.judgementNo)
+    local buffTrusted = ns.db.buffSignalOK or learn.buffYes
+    if buffTrusted and buff == "no" then return true, "buff" end
+    if judgementTrusted and judgement == "no" and buff ~= "yes" then return true, "Judgement" end
+    return false
+end
+
+-- out of combat, when the buff list says "no Seal", see whether Judgement agrees (teaches signal 1)
+SignalsSayGoneProbe = function() if state.seal then SignalsSayGone() end end
+
+function ns.LearnFromNoSeal()
+    if JudgementState() == "no" then
+        learn.judgementNo = true
+        if learn.judgementYes then ns.db.judgementSignalOK = true end
+    end
+end
+
+function ns.LearnFromSeal() end   -- "yes" answers are only learned in combat (see SignalsSayGone)
+
+local checkQueued, strikes = false, 0
+function ns.QueueCombatCheck()
+    if checkQueued or not ns.db.combatCheck or not state.seal then return end
+    checkQueued = true
+    C_Timer.After(0.3, function()
+        checkQueued = false
+        if not state.seal or not InCombatLockdown() then strikes = 0 return end
+        local ok, gone, why = pcall(SignalsSayGone)
+        if ok and gone then
+            strikes = strikes + 1
+            if strikes >= 2 then
+                strikes = 0
+                state.seal = nil
+                ns.lastRemoval = why
+                ns.ApplyVisual(true)
+            else
+                ns.QueueCombatCheck()   -- confirm once more before clearing
+            end
+        else
+            strikes = 0
+        end
+    end)
+end
+
+function ns.CombatCheckStatus()
+    local db = ns.db
+    if not db.combatCheck then return "|cff999999off|r" end
+    local parts = {}
+    if db.buffSignalOK or learn.buffYes then parts[#parts + 1] = "buff check" end
+    if db.judgementSignalOK or (learn.judgementYes and learn.judgementNo) then parts[#parts + 1] = "Judgement check" end
+    if #parts == 0 then
+        return "|cffffcc00learning|r (cast a Seal, fight a bit, and let one run out out of combat)"
+    end
+    return "|cff44ff44active|r: " .. table.concat(parts, " + ")
+end
+
+--------------------------------------------------------------------------
+-- Events
+--------------------------------------------------------------------------
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:RegisterEvent("PLAYER_DEAD")
+events:RegisterEvent("SPELL_UPDATE_USABLE")
+if events.RegisterUnitEvent then
+    events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    events:RegisterUnitEvent("UNIT_AURA", "player")
+else
+    events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+    events:RegisterEvent("UNIT_AURA")
+end
+
+events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if arg1 == "player" and ns.db then OnCast(arg3) end
+    elseif event == "UNIT_AURA" then
+        if arg1 == "player" and ns.db then
+            if InCombatLockdown() then ns.QueueCombatCheck() else QueueSync(0.25) end
+        end
+    elseif event == "SPELL_UPDATE_USABLE" then
+        if ns.db and state.seal and InCombatLockdown() then ns.QueueCombatCheck() end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        QueueSync(0.5)
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        QueueSync(1)
+    elseif event == "PLAYER_DEAD" then
+        state.seal = nil
+        if ns.db then ns.ApplyVisual(false) end
+    elseif event == "ADDON_LOADED" and arg1 == ADDON then
+        InitDB()
+        ns.ApplyLayout()
+        ns.ApplyVisual(false)
+        if ns.ApplyMinimapButton then ns.ApplyMinimapButton() end
+    end
+end)
+
+--------------------------------------------------------------------------
+-- /pst
+--------------------------------------------------------------------------
+
+SLASH_PALASEALTRACKER1 = "/pst"
+SLASH_PALASEALTRACKER2 = "/palaseal"
+SlashCmdList["PALASEALTRACKER"] = function(msg)
+    local command = strtrim(msg or ""):lower()
+    local db = ns.db
+    if not db then return end
+    if command == "lock" or command == "unlock" then
+        db.locked = (command == "lock")
+        ns.ApplyVisual(false)
+        if ns.RefreshOptions then ns.RefreshOptions() end
+        print("|cfff5c542PalaSealTracker|r " .. (db.locked and "locked." or "unlocked: drag the crescents to move them."))
+    elseif command == "reset" then
+        db.x, db.y = DEFAULTS.x, DEFAULTS.y
+        ns.ApplyLayout()
+        if ns.RefreshOptions then ns.RefreshOptions() end
+        print("|cfff5c542PalaSealTracker|r position reset.")
+    elseif command == "minimap" then
+        db.minimap = not db.minimap
+        if ns.ApplyMinimapButton then ns.ApplyMinimapButton() end
+        if ns.RefreshOptions then ns.RefreshOptions() end
+        print("|cfff5c542PalaSealTracker|r minimap button " .. (db.minimap and "shown." or "hidden (/pst minimap to bring it back)."))
+    elseif command == "status" then
+        local left = state.seal and math.max(0, state.expires - GetTime()) or 0
+        print("|cfff5c542PalaSealTracker|r seal: " .. (state.seal and (ns.SEAL_LABELS[state.seal] .. string.format(" (%.0fs left)", left)) or "none")
+            .. ", timer " .. ns.db.duration .. "s, in-combat purge check: " .. ns.CombatCheckStatus()
+            .. (ns.lastRemoval and (", last removal noticed by the " .. ns.lastRemoval .. " check") or ""))
+    elseif command == "help" then
+        print("|cfff5c542PalaSealTracker|r /pst - options,  /pst lock | unlock,  /pst reset (position),  /pst status,  /pst minimap")
+    else
+        ns.ToggleOptions()
+    end
+end

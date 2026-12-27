@@ -1,0 +1,38 @@
+# PalaSealTracker
+
+A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). It shows your active Seal as two glowing crescents, one on each side of your character.
+
+![All styles](docs/all_styles_preview.png)
+
+## Features
+
+- 12 crescent styles, chosen separately for each Seal, with optional flames
+- Custom colour for each Seal, with a button to restore the default
+- Countdown, and a pulse shortly before the Seal ends
+- Swap animations: crossfade, zoom, flip, sweep in and flash
+- Resizable options window and a minimap button
+- No constantly running loops while no Seal is active
+
+The check that notices a Seal removed in combat is experimental. It clears nothing until it has proved itself on your client.
+
+## Install
+
+Copy the addon into `Interface\AddOns\PalaSealTracker`, so that `PalaSealTracker.toc` is directly inside that folder.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/pst` | Open or close the options |
+| `/pst lock`, `/pst unlock` | Lock the crescents, or unlock them to drag |
+| `/pst reset` | Reset the position |
+| `/pst status` | Show the current Seal and the state of the combat check |
+| `/pst minimap` | Show or hide the minimap button |
+| `/pst help` | List the commands |
+
+## Development
+
+`tools/` holds the scripts that make the artwork and the tests. It is not part of the released addon.
+
+    pip install lupa
+    python3 tools/run_test.py . tools/harness.lua

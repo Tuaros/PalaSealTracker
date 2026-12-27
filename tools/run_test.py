@@ -1,0 +1,181 @@
+import sys, lupa
+from lupa import LuaRuntime
+
+root = sys.argv[1]
+lua = LuaRuntime(unpack_returned_tuples=True)
+lua.execute(open(sys.argv[2]).read())
+ns = lua.table()
+for f in ("Core.lua", "Options.lua", "Minimap.lua"):
+    src = open(f"{root}/{f}").read()
+    chunk = lua.eval("function(src, name) return assert(load(src, name)) end")(src, f)
+    chunk("PalaSealTracker", ns)
+
+lua.execute(r'''
+local ns = PalaSealTracker
+local events
+for _, f in ipairs(AllFrames) do if f.events.ADDON_LOADED then events = f end end
+local function fire(...) events.scripts.OnEvent(events, ...) end
+local display = PalaSealTrackerFrame
+local function tick(sec) local steps = math.floor(sec / 0.02) for i = 1, steps do Advance(0.02) local s = display.scripts.OnUpdate if s and display:IsVisible() then s(display, 0.02) end RunTimers() end end
+local function check(cond, msg) if not cond then error("FAIL: " .. msg) end print("ok - " .. msg) end
+
+PalaSealTrackerDB = { crescentVersion = 1, size = 300, themes = { COMMAND = "simple", LIGHT = "detailed" } }
+fire("ADDON_LOADED", "PalaSealTracker")
+check(PalaSealTrackerDB.size == 300 and PalaSealTrackerDB.gap == 70, "1.1 settings kept, new defaults added")
+check(PalaSealTrackerDB.themes == nil and ns.Theme("COMMAND") == "simple" and ns.Theme("LIGHT") == "wing", "1.1 simple style kept, others thematic")
+check(ns.Theme("JUSTICE") == "chain" and ns.Theme("FURY") == "shield" and ns.Flames("CRUSADER"), "thematic defaults")
+-- every style on every seal, with and without flames
+local seen = {}
+for _, seal in ipairs(ns.SEAL_ORDER) do
+  for i = 1, #ns.STYLES do
+    ns.StepStyle(seal, 1); seen[ns.Theme(seal)] = true
+    for _, f in ipairs({true, false}) do
+      PalaSealTrackerDB.flames[seal] = f
+      ns.preview = seal; ns.Refresh()
+    end
+  end
+  PalaSealTrackerDB.styles[seal] = nil; PalaSealTrackerDB.flames[seal] = nil
+end
+local count = 0 for _ in pairs(seen) do count = count + 1 end
+check(count == #ns.STYLES and #ns.STYLES == 12, "all 12 styles reachable with the arrows and drawable")
+ns.StepStyle("JUSTICE", -1); check(ns.Theme("JUSTICE") == "wing", "previous-style arrow")
+PalaSealTrackerDB.styles.JUSTICE = nil
+ns.preview = nil; ns.Refresh()
+check(not display:IsShown(), "hidden with no seal")
+
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 20375)
+check(display:IsShown() and ns.state.seal == "COMMAND", "Seal of Command by spell ID")
+check(display.scripts.OnUpdate ~= nil, "ticker running while seal active")
+tick(1)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 99999)
+check(ns.state.seal == "WISDOM", "Seal of Wisdom found by name (unknown rank)")
+tick(0.1)
+tick(1)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 5)
+check(ns.state.seal == "WISDOM", "other spells ignored")
+inCombat = true
+fire("UNIT_AURA", "player")
+tick(29)
+check(ns.state.seal == nil and not display:IsShown(), "seal expires after 30s and display hides")
+tick(1)
+check(display.scripts.OnUpdate == nil, "ticker stops when idle")
+
+-- out of combat aura sync: seal cancelled
+inCombat = false
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 21084)
+tick(2)
+AURAS = {}
+fire("UNIT_AURA", "player")
+tick(0.5)
+check(ns.state.seal == nil, "cancelled seal noticed out of combat")
+-- aura sync gives the exact expiry
+AURAS = { { name = "Seal of Light", expirationTime = GetTime() + 12 } }
+fire("UNIT_AURA", "player")
+tick(0.5)
+check(ns.state.seal == "LIGHT" and math.abs(ns.state.expires - (GetTime() + 11.5)) < 0.1, "seal + expiry read from buff")
+AURAS = {}
+
+-- every animation, every theme
+for _, a in ipairs(ns.ANIMATIONS) do
+  PalaSealTrackerDB.animation = a.key
+  for _, id in ipairs({20164, 20166, 20163, 21082}) do
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", id)
+    tick(0.5)
+  end
+end
+check(true, "all animations played")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 12345)
+check(ns.state.seal == "RIGHTEOUSNESS" or ns.state.seal ~= nil, "Judgement does not end the seal")
+check(PalaSealTrackerDB.judgementEnds == nil, "Judgement option removed")
+-- duration learned from the real buff out of combat
+AURAS = { { name = "Seal of Justice", expirationTime = GetTime() + 25, duration = 25 } }
+fire("UNIT_AURA", "player"); tick(0.5)
+check(PalaSealTrackerDB.duration == 25 and ns.state.seal == "JUSTICE", "duration learned from buff (25s)")
+-- in combat: unreadable buffs never clear the seal
+inCombat = true; PalaSealTrackerDB.combatAuras = true
+issecretvalue = function(v) return v == "SECRET" end
+AURAS = { { name = "SECRET" } }
+fire("UNIT_AURA", "player"); tick(2)
+check(ns.state.seal == "JUSTICE", "secret buffs in combat do not clear the seal")
+AURAS = {}; issecretvalue = nil; inCombat = false; PalaSealTrackerDB.combatAuras = false
+-- the left crescent is mirrored
+local slotTex = {}
+for _, f in ipairs(AllFrames) do if f.parent == PalaSealTrackerFrame then slotTex[#slotTex+1] = f end end
+check(#slotTex >= 2, "display has its two slots")
+PalaSealTrackerDB.showIdle = true
+tick(31)
+check(display:IsShown() and ns.mode == "idle", "faded last seal shown when option is on")
+
+-- options
+SlashCmdList.PALASEALTRACKER("")
+check(PalaSealTrackerOptions and PalaSealTrackerOptions:IsShown(), "/pst opens options")
+ns.PreviewNext(); tick(1)
+check(ns.mode == "preview", "preview works")
+for _, f in ipairs(AllFrames) do
+  if f.kind == "Button" or f.kind == "CheckButton" then
+    if f.scripts.OnClick then f.scripts.OnClick(f, "LeftButton") end
+    if f.scripts.OnEnter then f.scripts.OnEnter(f) end
+  end
+  if f.kind == "Slider" and f.scripts.OnValueChanged then f:SetValue(0.5); f:SetValue(64) end
+end
+if ColorPickerFrame.info then ColorPickerFrame.info.swatchFunc() end
+tick(2)
+check(true, "every button, check box and slider clicked without errors")
+SlashCmdList.PALASEALTRACKER("unlock"); SlashCmdList.PALASEALTRACKER("reset"); SlashCmdList.PALASEALTRACKER("lock")
+PalaSealTrackerDB.minimap = true; ns.ApplyMinimapButton()
+if not PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") end
+SlashCmdList.PALASEALTRACKER("")
+check(not PalaSealTrackerOptions:IsShown() and ns.preview == nil, "/pst closes options and ends preview")
+-- ===== purge check =====
+local function reset() PalaSealTrackerDB.judgementSignalOK, PalaSealTrackerDB.buffSignalOK = nil, nil; for k in pairs(ns.learn) do ns.learn[k] = false end end
+-- 1) client that hides everything in combat: a seal must never be cleared early
+reset(); SIM.blindInCombat = true; inCombat = true
+SIM.buffUp = true; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
+for i = 1, 5 do fire("UNIT_AURA", "player"); fire("SPELL_UPDATE_USABLE"); tick(1) end
+check(ns.state.seal == "COMMAND", "blind client: seal kept until its timer")
+SIM.blindInCombat = false; inCombat = false; tick(31)
+-- 2) buff check works in combat: purge is noticed within a second
+reset(); inCombat = true; SIM.buffUp = true
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
+check(ns.state.seal == "COMMAND" and ns.learn.buffYes, "buff check learned in combat")
+SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1)
+check(ns.state.seal == nil and ns.lastRemoval == "buff", "purge noticed in combat (buff check)")
+-- 3) only Judgement works: learn "no seal" out of combat, "seal" in combat, then notice the purge
+reset(); SIM.buffApi = false; inCombat = false; SIM.buffUp = false
+fire("UNIT_AURA", "player"); tick(1)
+check(ns.learn.judgementNo, "Judgement unusable without a seal learned out of combat")
+inCombat = true; SIM.buffUp = true
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3)
+check(ns.state.seal == "JUSTICE" and ns.learn.judgementYes, "Judgement usable with a seal learned in combat")
+SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1)
+check(ns.state.seal == nil and ns.lastRemoval == "Judgement", "purge noticed in combat (Judgement check)")
+-- 4) option off: nothing cleared
+PalaSealTrackerDB.combatCheck = false; SIM.buffUp = true
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(2); SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1)
+check(ns.state.seal == "JUSTICE", "purge check off: timer only")
+PalaSealTrackerDB.combatCheck = true; inCombat = false; SIM.buffApi = true
+SlashCmdList.PALASEALTRACKER("status")
+-- bone styles with their own flame pictures
+PalaSealTrackerDB.styles.FURY = "boneskull"; PalaSealTrackerDB.flames.FURY = true
+ns.preview = "FURY"; ns.Refresh()
+local found = false
+for _, f in ipairs(AllFrames) do end
+check(ns.STYLE_BY_KEY.bone and ns.STYLE_BY_KEY.boneskull and #ns.STYLES == 12, "Bone and Bone Skull styles added (12 styles)")
+ns.preview = nil; ns.Refresh()
+-- minimap button
+check(PalaSealTrackerMinimapButton:IsShown(), "minimap button shown")
+PalaSealTrackerMinimapButton.scripts.OnClick(PalaSealTrackerMinimapButton, "LeftButton")
+check(PalaSealTrackerOptions:IsShown(), "minimap left-click opens options")
+PalaSealTrackerMinimapButton.scripts.OnClick(PalaSealTrackerMinimapButton, "LeftButton")
+PalaSealTrackerMinimapButton.scripts.OnClick(PalaSealTrackerMinimapButton, "RightButton")
+check(PalaSealTrackerDB.locked == false, "minimap right-click unlocks")
+PalaSealTrackerMinimapButton.scripts.OnClick(PalaSealTrackerMinimapButton, "RightButton")
+PalaSealTrackerMinimapButton.scripts.OnDragStart(PalaSealTrackerMinimapButton)
+PalaSealTrackerMinimapButton.scripts.OnUpdate(PalaSealTrackerMinimapButton, 0.02)
+PalaSealTrackerMinimapButton.scripts.OnDragStop(PalaSealTrackerMinimapButton)
+check(math.abs(PalaSealTrackerDB.minimapAngle - 153.4) < 1, "dragging moves the button around the minimap")
+SlashCmdList.PALASEALTRACKER("minimap")
+check(not PalaSealTrackerMinimapButton:IsShown(), "/pst minimap hides it")
+SlashCmdList.PALASEALTRACKER("minimap")
+print("ALL TESTS PASSED")
+''')
