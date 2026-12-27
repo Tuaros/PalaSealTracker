@@ -36,3 +36,7 @@ Copy the addon into `Interface\AddOns\PalaSealTracker`, so that `PalaSealTracker
 
     pip install lupa
     python3 tools/run_test.py . tools/harness.lua
+
+## License
+
+MIT, see [LICENSE](LICENSE).
