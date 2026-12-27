@@ -1,5 +1,0 @@
-package-as: PalaSealTracker
-ignore:
-  - tools
-  - docs
-  - README.md
