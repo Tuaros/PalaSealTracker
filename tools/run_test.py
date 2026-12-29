@@ -200,7 +200,7 @@ SlashCmdList.PALASEALTRACKER("minimap")
 reset(); SIM.buffApi = true; SIM.hiddenBuffID = nil; SIM.blindInCombat = false; SIM.buffUp = false; AURAS = {}
 if PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") end
 PalaSealTrackerDB.locked = true; PalaSealTrackerDB.showIdle = false; PalaSealTrackerDB.enabled = true
-PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
+PalaSealTrackerDB.warnEffect = "blink"; PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
 PalaSealTrackerDB.duration = 30; PalaSealTrackerDB.animation = "fade"
 ns.state.seal = nil; ns.testMissing = nil; ns.preview = nil; leaveCombat(); tick(5)
 check(not display:IsShown() and display.scripts.OnUpdate == nil, "no warning and no loop out of combat")
@@ -280,5 +280,47 @@ check(pickers[1].text == "Holy Cross", "button shows the new style")
 pickers[1]:Click(); pickers[1]:Click(); check(not list:IsShown(), "second click closes the list")
 pickers[1]:Click(); SlashCmdList.PALASEALTRACKER("")
 check(not list:IsShown(), "closing the options closes the list")
+-- ===== 1.5: warning colour and effects =====
+local db, edges = PalaSealTrackerDB, ns.edges
+local function findButton(text) for _, f in ipairs(AllFrames) do if f.kind == "Button" and f.text == text then return f end end end
+local function findSwatch(key) for _, f in ipairs(AllFrames) do if rawget(f, "colorKey") == key then return f end end end
+ns.testMissing, ns.preview = nil, nil; ns.state.seal = nil; ns.state.known = true; ns.state.lastSeal = "JUSTICE"; SIM.buffUp = false
+db.enabled, db.locked, db.showIdle, db.missingWarn = true, true, false, true
+db.warnEdges, db.edgeAlpha, db.warnSound, db.warnEffect, db.warnColor, db.idleColor = true, 0.6, false, "blink", {}, {}
+leaveCombat(); tick(5)
+check(not edges:IsShown(), "no light on the screen edges out of combat")
+SOUNDS = {}; enterCombat(); tick(2)
+check(ns.mode == "missing" and edges:IsShown() and edges.tex.color[1] == 1 and edges.tex.color[2] < 0.1, "edges light up red by default")
+check(#SOUNDS == 0, "sound is off by default")
+for _, effect in ipairs(ns.WARN_EFFECTS) do
+    db.warnEffect = effect.key
+    local a, z, m = 1, 0, 0
+    for i = 1, 300 do tick(0.02); a = math.min(a, edges.alpha); z = math.max(z, edges.alpha); m = math.max(m, edges.alpha) end
+    check(m <= 0.6001 and (effect.key == "steady" and z - a < 0.001 or effect.key ~= "steady" and z - a > 0.4), "effect " .. effect.key)
+end
+db.warnEffect = "beat"; local big = 0
+local function tallest() local h = 0; for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") and f:IsShown() then h = math.max(h, f.left.fire.h) end end return h end
+for i = 1, 200 do tick(0.02); big = math.max(big, tallest()) end
+check(big > db.size * 1.08, "heartbeat grows the crescents")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(1)
+check(not edges:IsShown() and ns.mode == "active" and tallest() == db.size, "casting a Seal ends it and restores the size")
+ns.state.expires = GetTime(); db.warnSound = true; tick(3)
+check(ns.mode == "missing" and #SOUNDS == 1, "sound plays once"); tick(5); check(#SOUNDS == 1, "and does not repeat")
+db.warnEdges = false; ns.ApplyVisual(false); check(not edges:IsShown(), "edges can be turned off"); db.warnEdges = true
+leaveCombat(); check(not edges:IsShown() and display.scripts.OnUpdate == nil, "nothing left running after the fight")
+db.warnSound = false; SlashCmdList.PALASEALTRACKER("")
+findSwatch("warnColor"):Click(); ColorPickerFrame.info.swatchFunc()
+check(db.warnColor[2] == 0.9 and edges:IsShown() and edges.tex.color[2] == 0.9, "warning colour picked and shown at once")
+tick(4); check(not edges:IsShown(), "the test ends by itself")
+db.showIdle = true; ns.preview = nil
+findSwatch("idleColor"):Click(); ColorPickerFrame.info.swatchFunc()
+local painted
+for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") and f:IsShown() then painted = f.left.fire.color end end
+check(ns.mode == "idle" and painted[2] == 0.9, "last Seal shown in the chosen colour")
+db.idleColor = {}; ns.ApplyVisual(false)
+for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") and f:IsShown() then painted = f.left.fire.color end end
+local jr = ns.Color("JUSTICE"); check(painted[1] == jr, "default keeps the Seal's own colour")
+findButton("Heartbeat"):Click(); check(db.warnEffect == "beat" and ns.mode == "missing", "effect button")
+SlashCmdList.PALASEALTRACKER(""); check(not edges:IsShown(), "closing the options stops the test")
 print("ALL TESTS PASSED")
 ''')

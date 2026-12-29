@@ -34,6 +34,8 @@ local function newObject(kind, name, parent)
     function o:RegisterEvent(e) self.events[e] = true end
     function o:RegisterUnitEvent(e) self.events[e] = true end
     function o:SetTexture(t) self.texture = t end
+    function o:SetVertexColor(r, g, b) assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "bad colour"); self.color = { r, g, b } end
+    function o:SetBackdropColor(r, g, b) assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "bad colour"); self.backdrop = { r, g, b } end
     function o:SetText(t) self.text = t end
     function o:GetText() return self.text end
     function o:GetStringWidth() return 50 end
@@ -98,3 +100,6 @@ C_UnitAuras.GetPlayerAuraBySpellID = function(id)
   return nil
 end
 math.atan2 = math.atan2 or math.atan
+
+SOUNDS = {}
+function PlaySound(id) SOUNDS[#SOUNDS + 1] = id end

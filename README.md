@@ -10,7 +10,7 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 - Custom colour for each Seal, with a button to restore the default
 - Countdown, and a pulse shortly before the Seal ends
 - Swap animations: crossfade, zoom, flip, sweep in and flash
-- Red warning when you are in combat without a Seal
+- Warning when you are in combat without a Seal: your own colour, four effects, glowing screen edges and an optional sound
 - Glow when Judgement is ready again
 - Resizable options window and a minimap button
 - No constantly running loops while no Seal is active

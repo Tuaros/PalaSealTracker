@@ -11,9 +11,8 @@
 --
 -- Why it is light
 --   There is no loop that runs all the time. The only OnUpdate script runs while a Seal is active (to
---   count down), while a swap animation plays or while the "no Seal" warning blinks in combat, and it
---   switches itself off afterwards. Nothing scans
---   party members, nameplates, bags or the combat log.
+--   count down), while a swap animation plays or while the "no Seal" warning shows in combat, and it
+--   switches itself off afterwards. Nothing scans party members, nameplates, bags or the combat log.
 --------------------------------------------------------------------------
 
 local ADDON, ns = ...
@@ -97,6 +96,14 @@ ns.ANIMATIONS = {
     { key = "flash", label = "Flash" },
 }
 
+-- How the "no Seal" warning moves
+ns.WARN_EFFECTS = {
+    { key = "blink",  label = "Blink" },
+    { key = "beat",   label = "Heartbeat" },
+    { key = "breathe", label = "Breathe" },
+    { key = "steady", label = "Steady" },
+}
+
 -- Spell IDs of every Seal rank we know of. A rank that is not listed is matched by its name instead.
 local SEAL_SPELL_IDS = {
     [20375] = "COMMAND", [20915] = "COMMAND", [20918] = "COMMAND", [20919] = "COMMAND", [20920] = "COMMAND", [20921] = "COMMAND",
@@ -120,7 +127,9 @@ ns.DEFAULTS = {
     showIdle = false, idleAlpha = 0.35,
     showTimer = true, warnPulse = true, warnSeconds = 5,
     duration = 30, learnDuration = true, combatCheck = true,
-    missingWarn = true, judgementGlow = true, judgementCD = 10,
+    missingWarn = true, warnEffect = "blink", warnEdges = true, edgeAlpha = 0.6, warnSound = false,
+    warnColor = {}, idleColor = {},   -- empty: red / the Seal's own colour
+    judgementGlow = true, judgementCD = 10,
     minimap = true, minimapAngle = 200,
     animation = "fade", animTime = 0.35,
     styles = {}, flames = {}, colors = {},
@@ -130,7 +139,7 @@ local DEFAULTS = ns.DEFAULTS
 local MIN_DURATION, MAX_DURATION = 10, 120
 
 local MIN_JUDGEMENT_CD, MAX_JUDGEMENT_CD = 5, 15
-local MISSING_DELAY = 1.5   -- seconds in combat without a Seal before the red warning starts
+local MISSING_DELAY = 1.5   -- seconds in combat without a Seal before the warning starts
 local FLARE_TIME = 1.2      -- length of the "Judgement is ready" flare
 
 -- known: false until a Seal was cast or the buffs were read once (a /reload in combat hides the Seal)
@@ -171,6 +180,9 @@ local function InitDB()
     for seal, key in pairs(db.styles) do
         if not STYLE_BY_KEY[key] then db.styles[seal] = nil end
     end
+    local known = false
+    for _, effect in ipairs(ns.WARN_EFFECTS) do known = known or effect.key == db.warnEffect end
+    if not known then db.warnEffect = DEFAULTS.warnEffect end
     ns.db = db
 end
 
@@ -197,6 +209,19 @@ function ns.Color(seal)
     end
     local c = ns.DEFAULT_COLORS[seal] or { 1, 1, 1 }
     return c[1], c[2], c[3]
+end
+
+-- Colour of the "no Seal" warning (crescents and screen edges)
+function ns.WarnColor()
+    local c = ns.db.warnColor
+    if c[1] and c[2] and c[3] then return c[1], c[2], c[3] end
+    return 1, 0.05, 0.03
+end
+
+-- Colour of the last Seal while no Seal is active; nil = keep the Seal's own colour
+function ns.IdleColor()
+    local c = ns.db.idleColor
+    if c[1] and c[2] and c[3] then return c[1], c[2], c[3] end
 end
 
 --------------------------------------------------------------------------
@@ -230,7 +255,7 @@ function ns.NewSide(parent, mirrored)
 end
 
 -- style: a style key (nil = the Seal's own); flames: nil = the Seal's own setting
--- dim: greyed out; warn: all red (the "no Seal" warning)
+-- dim: the faded last Seal (own colour if one is set); warn: all in the warning colour
 function ns.PaintSide(side, seal, styleKey, dim, flames, warn)
     local file = SEAL_FILES[seal]
     if not file then
@@ -242,7 +267,14 @@ function ns.PaintSide(side, seal, styleKey, dim, flames, warn)
     flames = flames and not style.builtInFlames
 
     local r, g, b = ns.Color(seal)
-    if warn then r, g, b = 1, 0.05, 0.03; dim = true end
+    local tintMetal = warn
+    if warn then
+        r, g, b = ns.WarnColor()
+        dim = true
+    elseif dim and ns.IdleColor() then
+        r, g, b = ns.IdleColor()
+        tintMetal = true
+    end
     local lr, lg, lb = r + (1 - r) * 0.6, g + (1 - g) * 0.6, b + (1 - b) * 0.6
     local fireFile, metalFile, coreFile
     if style.perSeal then
@@ -262,7 +294,11 @@ function ns.PaintSide(side, seal, styleKey, dim, flames, warn)
     side.flash:SetTexture(fireFile)
     if metalFile then
         side.metal:SetTexture(metalFile)
-        if warn then side.metal:SetVertexColor(1, 0.35, 0.3) else side.metal:SetVertexColor(1, 1, 1) end
+        if tintMetal then
+            side.metal:SetVertexColor(0.3 + 0.7 * r, 0.3 + 0.7 * g, 0.3 + 0.7 * b)
+        else
+            side.metal:SetVertexColor(1, 1, 1)
+        end
         side.metal:SetDesaturated(dim and true or false)
         side.metal:Show()
     else
@@ -324,6 +360,16 @@ display:RegisterForDrag("LeftButton")
 display:Hide()
 ns.display = display
 
+-- Light along the screen edges for the "no Seal" warning: one picture behind the rest of the interface
+local edges = CreateFrame("Frame", nil, UIParent)
+edges:SetFrameStrata("BACKGROUND")
+edges:SetAllPoints(UIParent)
+edges:Hide()
+edges.tex = edges:CreateTexture(nil, "BACKGROUND")
+edges.tex:SetAllPoints()
+edges.tex:SetTexture(MEDIA .. "edge_glow.png")
+ns.edges = edges
+
 local function NewSlot(level)
     local slot = CreateFrame("Frame", nil, display)
     slot:SetAllPoints()
@@ -365,7 +411,7 @@ local function ResetSlot(slot)
     SetSlotTransform(slot, 1, 1, 0, 1, 0)
 end
 
--- mode: "active", "preview", "idle" (greyed) or "missing" (red)
+-- mode: "active", "preview", "idle" (greyed) or "missing" (warning colour)
 local function PaintSlot(slot, seal, mode)
     slot.seal = seal
     ns.PaintSide(slot.left, seal, nil, mode == "idle", nil, mode == "missing")
@@ -448,13 +494,35 @@ end
 
 local flare   -- { t } while the "Judgement is ready" flare plays
 
+-- Strength of the warning right now, 0..1. All effects stay slower than two flashes a second.
+local function WarnStrength(kind)
+    local t = GetTime()
+    if kind == "steady" then return 1 end
+    if kind == "breathe" then return (math.sin(t * 2.2) + 1) / 2 end
+    if kind == "beat" then
+        -- two beats close together, then a rest
+        local p = t % 1.4
+        local function beat(at, width) return math.max(0, 1 - math.abs(p - at) / width) end
+        return math.max(beat(0.18, 0.18), 0.7 * beat(0.52, 0.20))
+    end
+    return (math.sin(t * 5) + 1) / 2
+end
+
+local function UpdateWarning()
+    local db = ns.db
+    local strength = WarnStrength(db.warnEffect)
+    timerText:Hide()
+    display:SetAlpha((ns.baseAlpha or 1) * (0.3 + 0.7 * strength))
+    if db.warnEffect == "beat" and not anim then
+        local scale = 1 + 0.12 * strength
+        SetSlotTransform(cur, scale, scale, 0, 1)
+    end
+    edges:SetAlpha(db.edgeAlpha * (0.1 + 0.9 * strength))
+end
+
 local function UpdateTimer()
     local db = ns.db
-    if ns.mode == "missing" then
-        timerText:Hide()
-        display:SetAlpha((ns.baseAlpha or 1) * (0.35 + 0.5 * (math.sin(GetTime() * 5) + 1) / 2))
-        return
-    end
+    if ns.mode == "missing" then UpdateWarning() return end
     if ns.mode ~= "active" or not state.seal then
         timerText:Hide()
         if not anim then display:SetAlpha(ns.baseAlpha or 1) end
@@ -507,6 +575,7 @@ local function Tick(_, elapsed)
         local p = anim.t / anim.dur
         if p >= 1 then FinishAnim() else ApplyAnim(p) end
     end
+    if ns.mode == "missing" then UpdateWarning() end   -- every frame, so it moves smoothly
     tickAcc = tickAcc + elapsed
     if tickAcc >= 0.05 then
         tickAcc = 0
@@ -518,8 +587,6 @@ local function Tick(_, elapsed)
             else
                 UpdateTimer()
             end
-        elseif ns.mode == "missing" then
-            UpdateTimer()
         end
     end
     if not Busy() then StopTicker() end
@@ -538,7 +605,7 @@ end
 --------------------------------------------------------------------------
 
 -- "No Seal" warning: in combat, alive, a Paladin, and we are sure there is no Seal. It waits a moment, so
--- recasting a Seal that has just run out does not flash red.
+-- recasting a Seal that has just run out does not set it off.
 local function MissingSeal()
     if not (ns.db.missingWarn and state.inCombat and state.known) or state.seal
         or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
@@ -565,6 +632,8 @@ function ns.ApplyVisual(animate)
     if not db.enabled then
         FinishAnim()
         flare = nil
+        ns.mode = nil
+        edges:Hide()
         StopTicker()
         display:Hide()
         cur:Hide()
@@ -585,7 +654,18 @@ function ns.ApplyVisual(animate)
     elseif ns.optionsOpen and not db.locked then
         seal, mode = state.lastSeal or "RIGHTEOUSNESS", "idle"   -- something to drag into place
     end
+    local before = ns.mode
     ns.mode = mode
+    if before == "missing" and mode ~= "missing" and not anim then ResetSlot(cur) end   -- undo the heartbeat size
+    if mode == "missing" and db.warnEdges then
+        edges.tex:SetVertexColor(ns.WarnColor())
+        edges:Show()
+    else
+        edges:Hide()
+    end
+    if mode == "missing" and before ~= "missing" and db.warnSound and PlaySound then
+        pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
+    end
 
     local unlocked = not db.locked
     display:EnableMouse(unlocked)
@@ -658,6 +738,7 @@ end
 function ns.TestMissing()
     local token = {}
     ns.testMissing = token
+    if not anim then ResetSlot(cur) end
     ns.ApplyVisual(false)
     C_Timer.After(3, function()
         if ns.testMissing == token then

@@ -11,6 +11,7 @@ local panel
 local controls = {}   -- every control has a :Refresh() that reads the saved setting again
 local sealRows = {}
 local animButtons = {}
+local effectButtons = {}
 
 local GOLD = { 1, 0.82, 0 }
 
@@ -109,14 +110,9 @@ local function Button(parent, text, width, onClick)
     return button
 end
 
-local function OpenColorPicker(seal)
-    local r, g, b = ns.Color(seal)
-    local function apply()
-        local nr, ng, nb = ColorPickerFrame:GetColorRGB()
-        DB().colors[seal] = { nr, ng, nb }
-        ns.Refresh()
-        ns.RefreshOptions()
-    end
+-- onPick(r, g, b) runs on every change in the colour window
+local function PickColor(r, g, b, onPick)
+    local function apply() onPick(ColorPickerFrame:GetColorRGB()) end
     local info = {
         swatchFunc = apply,
         -- on this client the cancel callback can fire on any close, so it does nothing;
@@ -135,6 +131,50 @@ local function OpenColorPicker(seal)
         ColorPickerFrame.previousValues = { r = r, g = g, b = b }
         ShowUIPanel(ColorPickerFrame)
     end
+end
+
+local function OpenColorPicker(seal)
+    local r, g, b = ns.Color(seal)
+    PickColor(r, g, b, function(nr, ng, nb)
+        DB().colors[seal] = { nr, ng, nb }
+        ns.Refresh()
+        ns.RefreshOptions()
+    end)
+end
+
+local function Swatch(parent, size)
+    local swatch = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    swatch:SetSize(size, size)
+    swatch:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
+    swatch:SetBackdropBorderColor(1, 1, 1, 0.9)
+    return swatch
+end
+
+-- A line "label [colour] [Default]". key: the saved colour table (empty = default); get: the colour in use
+local function ColorLine(parent, label, x, y, key, tip, get, onChange)
+    local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    text:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 4, y - 5)
+    text:SetText(label)
+    local swatch = Swatch(parent, 20)
+    swatch:SetPoint("TOPLEFT", parent, "TOPLEFT", 224, y - 1)
+    swatch.colorKey = key
+    swatch:SetScript("OnClick", function()
+        local r, g, b = get()
+        PickColor(r, g, b, function(nr, ng, nb)
+            DB()[key] = { nr, ng, nb }
+            onChange()
+            ns.RefreshOptions()
+        end)
+    end)
+    Tooltip(swatch, label, tip)
+    local reset = Button(parent, "Default", 64, function()
+        DB()[key] = {}
+        onChange()
+        ns.RefreshOptions()
+    end)
+    reset:SetPoint("LEFT", swatch, "RIGHT", 8, 0)
+    swatch.Refresh = function() swatch:SetBackdropColor(get()) end
+    controls[#controls + 1] = swatch
 end
 
 --------------------------------------------------------------------------
@@ -274,11 +314,8 @@ local function SealRow(parent, seal, y)
     end)
     Tooltip(flames, "Flames", "Adds flames in the Seal's colour around any style. (Holy Flame and Bone Thorns always burn.)")
 
-    local swatch = CreateFrame("Button", nil, row, "BackdropTemplate")
-    swatch:SetSize(20, 20)
+    local swatch = Swatch(row, 20)
     swatch:SetPoint("LEFT", flamesText, "RIGHT", 10, 0)
-    swatch:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
-    swatch:SetBackdropBorderColor(1, 1, 1, 0.9)
     swatch:SetScript("OnClick", function() OpenColorPicker(seal) end)
     Tooltip(swatch, "Colour", "Click to pick a colour for this Seal.")
 
@@ -394,11 +431,17 @@ local function Build()
     Check(content, "Show countdown", 8, y, "showTimer", "Seconds left on the Seal, between the crescents at the bottom.")
     Check(content, "Pulse before it ends", COL2, y, "warnPulse", "The crescents pulse during the last 5 seconds of the Seal.")
     y = y - 26
-    Check(content, "Show last seal when none", 8, y, "showIdle", "Keeps the last Seal on screen, greyed and faded, when no Seal is active.")
+    Check(content, "Show last seal when none", 8, y, "showIdle", "Keeps the last Seal on screen, faded, when no Seal is active. Pick its colour below.")
     Check(content, "Minimap button", COL2, y, "minimap", "Left-click it for these options, right-click to lock or unlock the crescents, drag it around the minimap.", function()
         if ns.ApplyMinimapButton then ns.ApplyMinimapButton() end
     end)
-    y = y - 46
+    y = y - 28
+    ColorLine(content, "Colour of the last seal", 8, y, "idleColor", "Colour of the faded crescents when no Seal is active (Show last seal when none). Default keeps the Seal's own colour.",
+        function()
+            if ns.IdleColor() then return ns.IdleColor() end
+            return ns.Color(ns.state.lastSeal or "RIGHTEOUSNESS")
+        end, function() AfterChange(false) end)
+    y = y - 48
 
     Slider(content, "Crescent height", 8, y, 60, 600, 2, function() return DB().size end,
         function(v) DB().size = v; AfterChange(true) end, function(v) return v .. " px" end)
@@ -435,11 +478,35 @@ local function Build()
 
     y = y - 6
     Heading(content, "Alerts", y); y = y - 30
-    Check(content, "Warn when no Seal in combat", 8, y, "missingWarn", "The crescents blink red when you are in combat without a Seal.")
+    Check(content, "Warn when no Seal in combat", 8, y, "missingWarn", "Warns you when you are in combat without a Seal. Choose the colour and effects below.")
     local testMissing = Button(content, "Test", 60, function() ns.TestMissing() end)
     testMissing:SetPoint("TOPLEFT", content, "TOPLEFT", COL2 + 4, y - 1)
-    Tooltip(testMissing, "Test", "Shows the red warning for 3 seconds.")
-    y = y - 26
+    Tooltip(testMissing, "Test", "Shows the warning for 3 seconds.")
+    y = y - 28
+    ColorLine(content, "Warning colour", 8, y, "warnColor", "Colour of the crescents and the screen edges while you have no Seal in combat. Default is red.",
+        ns.WarnColor, function() ns.TestMissing() end)
+    y = y - 30
+    for i, effect in ipairs(ns.WARN_EFFECTS) do
+        local button = Button(content, effect.label, 84, function()
+            DB().warnEffect = effect.key
+            ns.RefreshOptions()
+            ns.TestMissing()
+        end)
+        button:SetPoint("TOPLEFT", content, "TOPLEFT", 8 + (i - 1) * 88, y)
+        button.key = effect.key
+        effectButtons[i] = button
+    end
+    y = y - 28
+    Check(content, "Flash the screen edges", 8, y, "warnEdges", "The edges of the screen light up in the warning colour too.", function() ns.TestMissing() end)
+    Check(content, "Warning sound", COL2, y, "warnSound", "Plays the raid warning sound once when the warning starts.", function()
+        ns.testMissing = nil
+        AfterChange(false)
+        ns.TestMissing()
+    end)
+    y = y - 44
+    Slider(content, "Screen edge strength", 8, y, 0.1, 1, 0.05, function() return DB().edgeAlpha end,
+        function(v) DB().edgeAlpha = v; ns.TestMissing() end, function(v) return math.floor(v * 100 + 0.5) .. "%" end)
+    y = y - 48
     Check(content, "Glow when Judgement is ready", 8, y, "judgementGlow", "The crescents flare up when Judgement can be used again, while a Seal is active.")
     local testFlare = Button(content, "Test", 60, function() ns.TestFlare() end)
     testFlare:SetPoint("TOPLEFT", content, "TOPLEFT", COL2 + 4, y - 1)
@@ -544,6 +611,9 @@ function ns.RefreshOptions()
     for _, row in ipairs(sealRows) do row.Refresh() end
     for _, button in ipairs(animButtons) do
         if button.key == DB().animation then button:LockHighlight() else button:UnlockHighlight() end
+    end
+    for _, button in ipairs(effectButtons) do
+        if button.key == DB().warnEffect then button:LockHighlight() else button:UnlockHighlight() end
     end
 end
 
