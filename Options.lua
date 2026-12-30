@@ -658,14 +658,14 @@ local function Build()
 
     Heading(content, "Seal timer", y); y = y - 30
     Check(content, "Learn duration from buff", 8, y, "learnDuration", "Out of combat the addon reads your real Seal buff and uses its duration for the timer, so the timer matches your server without guessing.")
-    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. The combat log is blocked on this server, so it watches Judgement (which needs a Seal) and your Seal buff instead. Each check first learns whether it works on this client and is only used once it has proved itself.")
+    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. It asks the game for your Seal buff. If the game hides that in combat, nothing is removed and the timer alone counts.")
     y = y - 26
     local statusText = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("TOPLEFT", content, "TOPLEFT", 12, y - 4)
     statusText:SetPoint("RIGHT", content, "RIGHT", -96, 0)
     statusText:SetJustifyH("LEFT")
     local relearn = Button(content, "Relearn", 80, function()
-        DB().judgementSignalOK, DB().buffSignalOK = nil, nil
+        DB().buffSignalOK = nil
         for key in pairs(ns.learn) do ns.learn[key] = false end
         ns.RefreshOptions()
     end)

@@ -20,6 +20,11 @@ PalaSealTracker = ns   -- handy for /dump while testing
 
 local MEDIA = "Interface\\AddOns\\PalaSealTracker\\Media\\"
 ns.MEDIA = MEDIA
+do
+    local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+    local ok, version = pcall(function() return get(ADDON, "Version") end)
+    ns.VERSION = ok and type(version) == "string" and version or "?"
+end
 
 ns.SEAL_ORDER = { "RIGHTEOUSNESS", "COMMAND", "CRUSADER", "JUSTICE", "WISDOM", "LIGHT", "FURY" }
 
@@ -184,6 +189,7 @@ ns.Secret = Secret
 local function InitDB()
     PalaSealTrackerDB = type(PalaSealTrackerDB) == "table" and PalaSealTrackerDB or {}
     local db = PalaSealTrackerDB
+    db.judgementSignalOK, db.judgementGlow, db.judgementCD = nil, nil, nil   -- removed in 1.6
     db.judgementEnds = nil   -- removed option (Judgement does not end a Seal in WoW Forever)
     db.combatAuras = nil     -- replaced by combatCheck
     -- version 1.0 sizes were for a round emblem: start the crescents at their own default size
@@ -938,7 +944,7 @@ local function ScheduleExpirySound()
     C_Timer.After(math.max(0, expires - GetTime() - 10), check)
 end
 
-local SignalsSayGoneProbe   -- set below (the purge check), used right after a cast to learn the signals
+local BuffProbe   -- set below (the purge check), looks for the buff right after a cast
 
 local function OnCast(spellID)
     local seal = SealOfCast(spellID)
@@ -947,13 +953,13 @@ local function OnCast(spellID)
     state.lost = nil
     state.seal, state.lastSeal = seal, seal
     state.spellID = spellID
-    state.buffSeen, state.judgementSeen = false, false
+    state.buffSeen = false
     state.castAt = GetTime()
     state.expires = GetTime() + ns.db.duration
     state.total = ns.db.duration
     ScheduleExpirySound()
     ns.ApplyVisual(true)
-    C_Timer.After(0.5, function() pcall(SignalsSayGoneProbe) end)
+    C_Timer.After(0.5, function() pcall(BuffProbe) end)
 end
 
 -- Reads the real Seal buff. Returns ok (false = could not tell), seal key or nil, expirationTime, duration.
@@ -1003,7 +1009,6 @@ local function SyncFromAura()
         end
     end
     if seal then
-        ns.LearnFromSeal()
         local changed = seal ~= state.seal
         if changed then state.castAt = GetTime() end
         state.seal, state.lastSeal = seal, seal
@@ -1012,7 +1017,6 @@ local function SyncFromAura()
         ScheduleExpirySound()
         ns.ApplyVisual(changed)
     else
-        ns.LearnFromNoSeal()
         if state.seal and GetTime() - state.castAt > 1.5 then
             state.seal = nil   -- cancelled or ran out
             ns.ApplyVisual(true)
@@ -1040,46 +1044,14 @@ end
 -- In-combat purge check
 --
 -- The combat log cannot be used on this server (SealGlow found that just registering for it makes the
--- game block the addon), and the buff list is unreadable in combat. Two cheaper signals are used
--- instead, each only after it has proved itself on this client:
---   1. Judgement needs an active Seal: if it turns unusable (and not for lack of mana), the Seal is gone.
---   2. Asking for the exact Seal buff by its spell ID: if that answer is readable in combat, a missing
---      buff means the Seal is gone.
--- "Proved" means: seen to say "Seal present" while we know a Seal is up, and (for Judgement) seen to say
--- "no Seal" out of combat when the buff list confirms there is none. Until then nothing is cleared.
--- On top of that, a signal must have said "Seal present" for the current cast in the current fight before
--- its "no" counts: a buff can have another ID than its spell, and some fights may hide more than others.
--- Silence and stuns make Judgement unusable too, so its "no" is ignored while the Seal spell itself cannot be
--- cast either. And should a Seal be cleared by mistake, it comes back as soon as a signal shows it again.
--- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
+-- game block the addon), and the buff list is unreadable in combat. One question may still be answered:
+-- "do I have the buff with this spell ID?". A "no" only counts after a "yes" for the current cast in the
+-- current fight, twice in a row (0.3 sec apart); on a client that never answers, nothing is cleared and the
+-- timer alone decides. A Seal cleared by mistake comes back when the buff is seen again.
+--
+-- Watching whether Judgement is usable was tried up to 1.5 and removed: silences and other effects make it
+-- unusable while the Seal is still up, so it cleared Seals that were there.
 --------------------------------------------------------------------------
-
-local JUDGEMENT_ID = 20271
-
--- Silenced, stunned, feared...: true, false or nil (cannot tell). Casting a Seal needs no Seal, so if that is
--- not possible either (and not for lack of mana), an unusable Judgement says nothing about the Seal.
-local function CannotCast(fn)
-    if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount then
-        local ok, count = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
-        if ok and not Secret(count) and type(count) == "number" and count > 0 then return true end
-    end
-    local ok, usable, noMana = pcall(fn, state.spellID or 21084)   -- 21084: Seal of Righteousness, rank 1
-    if not ok or Secret(usable) or Secret(noMana) then return nil end
-    return not usable and not noMana
-end
-
-local function JudgementState()
-    -- returns "yes" (usable, or only short of mana), "no" (unusable), or nil (cannot tell); then noMana
-    local fn = (C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell
-    if not fn then return nil end
-    if IsPlayerSpell and not IsPlayerSpell(JUDGEMENT_ID) then return nil end
-    local ok, usable, noMana = pcall(fn, JUDGEMENT_ID)
-    if not ok or Secret(usable) or Secret(noMana) then return nil end
-    if usable or noMana then return "yes", noMana end
-    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
-    if CannotCast(fn) ~= false then return nil end
-    return "no"
-end
 
 local function SealBuffState()
     -- "yes" / "no" for the buff of the Seal we cast, or nil (cannot tell)
@@ -1091,46 +1063,25 @@ local function SealBuffState()
     return "no"
 end
 
--- learning: what each signal has been seen to do
-local learn = { judgementYes = false, judgementNo = false, buffYes = false }
+local learn = { buffYes = false }   -- has the buff check worked in combat on this client
 ns.learn = learn
 
-local function SignalsSayGone()
-    local sinceCast = GetTime() - state.castAt
-    local judgement, buff = JudgementState(), SealBuffState()
-    -- a "yes" only counts when seen IN combat: a signal that works out of combat but goes blind in
-    -- combat would otherwise look like a purge the moment a fight starts
-    if InCombatLockdown() then
-        if judgement == "yes" then learn.judgementYes = true; state.judgementSeen = true end
-        if buff == "yes" then learn.buffYes = true; state.buffSeen = true; ns.db.buffSignalOK = true end
-        if learn.judgementYes and learn.judgementNo then ns.db.judgementSignalOK = true end
+local function BuffSaysGone()
+    if not InCombatLockdown() then return false end
+    local buff = SealBuffState()
+    if buff == "yes" then
+        learn.buffYes, state.buffSeen, ns.db.buffSignalOK = true, true, true
     end
-    if sinceCast < 1.5 or not InCombatLockdown() then return false end
-    local judgementTrusted = ns.db.judgementSignalOK or (learn.judgementYes and learn.judgementNo)
-    if state.buffSeen and buff == "no" then return true, "buff" end
-    if judgementTrusted and state.judgementSeen and judgement == "no" and buff ~= "yes" then return true, "Judgement" end
-    return false
+    return GetTime() - state.castAt >= 1.5 and state.buffSeen and buff == "no" or false
 end
 
--- out of combat, when the buff list says "no Seal", see whether Judgement agrees (teaches signal 1)
-SignalsSayGoneProbe = function() if state.seal then SignalsSayGone() end end
+BuffProbe = function() if state.seal then BuffSaysGone() end end
 
-function ns.LearnFromNoSeal()
-    if JudgementState() == "no" then
-        learn.judgementNo = true
-        if learn.judgementYes then ns.db.judgementSignalOK = true end
-    end
-end
-
-function ns.LearnFromSeal() end   -- "yes" answers are only learned in combat (see SignalsSayGone)
-
--- A Seal the check has cleared, but that is still there after all: Judgement is usable or the buff is listed
+-- A Seal the check has cleared, but whose buff is there after all
 local function BringBack()
     local lost = state.lost
     if GetTime() >= lost.expires then state.lost = nil return end
-    local judgement, noMana = JudgementState()
-    local trusted = ns.db.judgementSignalOK or (learn.judgementYes and learn.judgementNo)
-    if SealBuffState() == "yes" or (trusted and judgement == "yes" and not noMana) then
+    if SealBuffState() == "yes" then
         state.seal, state.expires, state.lost = lost.seal, lost.expires, nil
         alertFor = nil
         ScheduleExpirySound()
@@ -1150,14 +1101,14 @@ function ns.QueueCombatCheck()
             if state.lost then pcall(BringBack) end
             return
         end
-        local ok, gone, why = pcall(SignalsSayGone)
+        local ok, gone = pcall(BuffSaysGone)
         if ok and gone then
             strikes = strikes + 1
             if strikes >= 2 then
                 strikes = 0
                 state.lost = { seal = state.seal, expires = state.expires }
                 state.seal = nil
-                ns.lastRemoval = why
+                ns.lastRemoval = "buff"
                 ns.ApplyVisual(true)
             else
                 ns.QueueCombatCheck()   -- confirm once more before clearing
@@ -1171,13 +1122,8 @@ end
 function ns.CombatCheckStatus()
     local db = ns.db
     if not db.combatCheck then return "|cff999999off|r" end
-    local parts = {}
-    if db.buffSignalOK or learn.buffYes then parts[#parts + 1] = "buff check" end
-    if db.judgementSignalOK or (learn.judgementYes and learn.judgementNo) then parts[#parts + 1] = "Judgement check" end
-    if #parts == 0 then
-        return "|cffffcc00learning|r (cast a Seal, fight a bit, and let one run out out of combat)"
-    end
-    return "|cff44ff44active|r: " .. table.concat(parts, " + ")
+    if db.buffSignalOK or learn.buffYes then return "|cff44ff44active|r" end
+    return "|cffffcc00waiting|r (the game has not shown your Seal buff in combat yet, so only the timer counts)"
 end
 
 --------------------------------------------------------------------------
@@ -1191,7 +1137,6 @@ events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_DEAD")
 events:RegisterEvent("PLAYER_ALIVE")
-events:RegisterEvent("SPELL_UPDATE_USABLE")
 if events.RegisterUnitEvent then
     events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
     events:RegisterUnitEvent("UNIT_AURA", "player")
@@ -1207,11 +1152,9 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if arg1 == "player" and ns.db then
             if InCombatLockdown() then ns.QueueCombatCheck() else QueueSync(0.25) end
         end
-    elseif event == "SPELL_UPDATE_USABLE" then
-        if ns.db and (state.seal or state.lost) and InCombatLockdown() then ns.QueueCombatCheck() end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        -- a new fight: both signals must show the Seal again before they may clear it
-        state.buffSeen, state.judgementSeen = false, false
+        -- a new fight: the buff must be seen again before the check may clear the Seal
+        state.buffSeen = false
         state.inCombat = true
         if ns.db then
             ns.QueueCombatCheck()
@@ -1276,7 +1219,7 @@ SlashCmdList["PALASEALTRACKER"] = function(msg)
         print("|cfff5c542PalaSealTracker|r minimap button " .. (db.minimap and "shown." or "hidden (/pst minimap to bring it back)."))
     elseif command == "status" then
         local left = state.seal and math.max(0, state.expires - GetTime()) or 0
-        print("|cfff5c542PalaSealTracker|r seal: " .. (state.seal and (ns.SEAL_LABELS[state.seal] .. string.format(" (%.0fs left)", left)) or "none")
+        print("|cfff5c542PalaSealTracker|r " .. ns.VERSION .. " seal: " .. (state.seal and (ns.SEAL_LABELS[state.seal] .. string.format(" (%.0fs left)", left)) or "none")
             .. ", timer " .. ns.db.duration .. "s, in-combat purge check: " .. ns.CombatCheckStatus()
             .. (ns.lastRemoval and (", last removal noticed by the " .. ns.lastRemoval .. " check") or ""))
     elseif command == "echo" then

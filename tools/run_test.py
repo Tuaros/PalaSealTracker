@@ -126,7 +126,7 @@ if not PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") en
 SlashCmdList.PALASEALTRACKER("")
 check(not PalaSealTrackerOptions:IsShown() and ns.preview == nil, "/pst closes options and ends preview")
 -- ===== purge check =====
-local function reset() PalaSealTrackerDB.judgementSignalOK, PalaSealTrackerDB.buffSignalOK = nil, nil; for k in pairs(ns.learn) do ns.learn[k] = false end end
+local function reset() PalaSealTrackerDB.buffSignalOK = nil; for k in pairs(ns.learn) do ns.learn[k] = false end end
 -- 1) client that hides everything in combat: a seal must never be cleared early
 reset(); SIM.blindInCombat = true; inCombat = true
 SIM.buffUp = true; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
@@ -139,15 +139,11 @@ fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
 check(ns.state.seal == "COMMAND" and ns.learn.buffYes, "buff check learned in combat")
 SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1)
 check(ns.state.seal == nil and ns.lastRemoval == "buff", "purge noticed in combat (buff check)")
--- 3) only Judgement works: learn "no seal" out of combat, "seal" in combat, then notice the purge
-reset(); SIM.buffApi = false; inCombat = false; SIM.buffUp = false
-fire("UNIT_AURA", "player"); tick(1)
-check(ns.learn.judgementNo, "Judgement unusable without a seal learned out of combat")
-inCombat = true; SIM.buffUp = true
+-- 3) Judgement is never asked
+reset(); SIM.buffApi = false; SIM.buffUp = true; inCombat = true
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3)
-check(ns.state.seal == "JUSTICE" and ns.learn.judgementYes, "Judgement usable with a seal learned in combat")
-SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1)
-check(ns.state.seal == nil and ns.lastRemoval == "Judgement", "purge noticed in combat (Judgement check)")
+SIM.buffUp = false; for i = 1, 5 do fire("UNIT_AURA", "player"); tick(0.5) end
+check(ns.state.seal == "JUSTICE", "unusable Judgement does not clear the Seal")
 -- 3b) a signal proved with one Seal, or in an earlier fight, must not clear another Seal
 local function leaveCombat() inCombat = false; fire("PLAYER_REGEN_ENABLED"); tick(1) end
 local function enterCombat() fire("PLAYER_REGEN_DISABLED"); inCombat = true; tick(1) end
@@ -395,15 +391,12 @@ fresh(); db.locked = false; ns.ApplyVisual(false); display.scripts.OnDragStart(d
 enterCombat(); check(stopped, "a fight ends the dragging"); db.locked = true
 
 -- silence
-fresh(); db.judgementSignalOK = true; SIM.silenced = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
-check(ns.state.judgementSeen, "Judgement seen usable")
-SIM.silenced = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "silenced: Seal stays")
+fresh(); reset(); SIM.buffApi = false; db.judgementSignalOK = true; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
+SIM.silenced = true; SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "silenced: Seal stays, whatever was learned before")
 SIM.silenced = false; poke(); check(ns.state.seal == "JUSTICE", "and after it")
-SIM.buffUp = false; poke(); check(ns.state.seal == nil, "real purge still noticed")
-tick(1); check(ns.mode == "missing", "and warned about"); poke(); check(ns.state.seal == nil, "a purged Seal does not come back")
+fresh(); SIM.buffApi = true; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
+SIM.buffUp = false; poke(); check(ns.state.seal == nil and ns.lastRemoval == "buff", "readable buff: a real purge is noticed")
 SIM.buffUp = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "wrongly cleared Seal comes back by itself")
-SIM.silenced = true; SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE", "purged while silenced: not known yet"); SIM.silenced = false; poke(); check(ns.state.seal == nil, "noticed when the silence ends")
-cast(20375); check(ns.state.lost == nil and ns.state.seal == "COMMAND", "new cast wins")
 SIM.buffUp = false
 
 -- other classes (last: it switches the events off)
