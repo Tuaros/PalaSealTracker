@@ -766,11 +766,15 @@ function ns.ApplyVisual(animate)
 
     -- never catches the mouse in a fight, even when it was left unlocked
     local movable = not db.locked and not fighting
+    if not movable and ns.StopDrag then ns.StopDrag() end   -- a fight started while dragging
     display:EnableMouse(movable)
     dragText:SetShown(movable)
     dragBorder:SetShown(movable)
 
-    if mode ~= "active" and mode ~= "preview" then flare = nil end
+    if flare and mode ~= "active" and mode ~= "preview" then
+        flare = nil
+        if not anim then ResetSlot(cur) end   -- do not leave the glow standing
+    end
     if mode ~= "preview" then demo = nil end
     if not seal then
         FinishAnim()
@@ -868,10 +872,17 @@ function ns.TestMissing()
     end)
 end
 
+local dragging = false
 display:SetScript("OnDragStart", function(self)
-    if not ns.db.locked then self:StartMoving() end
+    if not ns.db.locked and not state.inCombat then
+        dragging = true
+        self:StartMoving()
+    end
 end)
-display:SetScript("OnDragStop", function(self)
+function ns.StopDrag()
+    if not dragging then return end
+    dragging = false
+    local self = display
     self:StopMovingOrSizing()
     local x, y = self:GetCenter()
     local ux, uy = UIParent:GetCenter()
@@ -880,7 +891,8 @@ display:SetScript("OnDragStop", function(self)
     ns.db.y = math.floor(y * scale - uy + 0.5)
     ns.ApplyLayout()
     if ns.RefreshOptions then ns.RefreshOptions() end
-end)
+end
+display:SetScript("OnDragStop", ns.StopDrag)
 
 --------------------------------------------------------------------------
 -- Seal tracking
@@ -902,13 +914,13 @@ end
 ns.SpellName = SpellName
 
 -- Seal names in the language of the client, looked up from the spell IDs. Names can still be loading at
--- first, so a few tries are made.
-local localNames, nameTries, namesDone = {}, 0, false
+-- first, so a few tries are made, some seconds apart.
+local localNames, nameTries, nextTry, namesDone = {}, 0, 0, false
 local function SealByName(name)
     name = name:lower()
     if SEAL_NAMES[name] then return SEAL_NAMES[name] end
-    if not namesDone then
-        nameTries = nameTries + 1
+    if not namesDone and GetTime() >= nextTry then
+        nameTries, nextTry = nameTries + 1, GetTime() + 3
         namesDone = true
         for id, seal in pairs(SEAL_SPELL_IDS) do
             local text = SpellName(id)
@@ -928,6 +940,12 @@ local function SealOfCast(spellID)
         local name = SpellName(spellID)
         if not name then return nil end   -- not loaded yet: do not remember a wrong answer
         seal = SealByName(name) or false
+        -- Only the name fits: it must be a spell the player knows. Echoes and procs can carry a Seal's name
+        -- without being a cast of that Seal.
+        if seal and IsPlayerSpell then
+            local ok, known = pcall(IsPlayerSpell, spellID)
+            if ok and not Secret(known) and not known then return nil end
+        end
     end
     typeCache[spellID] = seal
     return seal or nil
@@ -977,6 +995,7 @@ end
 
 -- Sound shortly before the Seal ends. One timer per cast; it does nothing if the Seal changed meanwhile.
 local alertFor   -- the end time the timer was started for
+local alerted    -- the end time the sound was played for
 local function ScheduleExpirySound()
     local expires = state.expires
     if not state.seal or (alertFor and math.abs(alertFor - expires) < 0.2) then return end
@@ -985,7 +1004,11 @@ local function ScheduleExpirySound()
         if alertFor ~= expires or not state.seal then return end
         local left = expires - GetTime() - ns.db.warnSeconds
         if left > 0.05 then C_Timer.After(left, check) return end
-        if ns.db.enabled and ns.db.expirySound and (state.inCombat or not ns.db.expiryCombat) then ns.PlayExpirySound() end
+        if alerted and math.abs(expires - alerted) < 10 then return end   -- same cast, only its end was corrected
+        if ns.db.enabled and ns.db.expirySound and (state.inCombat or not ns.db.expiryCombat) then
+            alerted = expires
+            ns.PlayExpirySound()
+        end
     end
     -- woken at the longest lead time first, so a changed setting still counts
     C_Timer.After(math.max(0, expires - GetTime() - 10), check)
@@ -1234,6 +1257,8 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if ns.db then
             ns.QueueCombatCheck()
             ns.ApplyVisual(true)
+            alertFor = nil
+            ScheduleExpirySound()   -- the fight may start when the Seal is about to end
         end
     elseif event == "PLAYER_REGEN_ENABLED" then
         state.inCombat = false
@@ -1241,6 +1266,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         QueueSync(0.5)
     elseif event == "PLAYER_ENTERING_WORLD" then
         state.inCombat = InCombatLockdown() and true or false
+        if ns.db then ns.ApplyVisual(false) end
         QueueSync(1)
     elseif event == "PLAYER_DEAD" then
         state.seal = nil
@@ -1249,6 +1275,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if ns.db then ns.ApplyVisual(false) end
     elseif event == "ADDON_LOADED" and arg1 == ADDON then
         InitDB()
+        state.inCombat = InCombatLockdown() and true or false
         local _, class = UnitClass("player")
         if class and class ~= "PALADIN" then
             -- nothing to track: no events, no minimap button; /pst still opens the options

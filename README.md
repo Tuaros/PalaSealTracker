@@ -17,7 +17,7 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 - Sound before the Seal ends (optional)
 - Show always, only in combat, or dimmed out of combat
 - Resizable options window and a minimap button
-- No constantly running loops while no Seal is active
+- Light: nothing runs in the background when there is nothing to show
 
 The check that notices a Seal removed in combat is experimental. It clears nothing until it has proved itself on your client.
 

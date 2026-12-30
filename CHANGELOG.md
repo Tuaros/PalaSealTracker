@@ -10,6 +10,8 @@
 - Fixed: swap animations were cut short out of combat
 - Fixed: unlocking without an active Seal showed nothing to drag; unlocked crescents no longer catch the mouse in combat
 - Fixed: a Seal cancelled right after casting it stayed on screen
+- Fixed: the Judgement glow could stay lit if the Seal ended during it
+- The options window is a little wider at its smallest, so nothing is cut off
 - The addon no longer runs on characters that are not Paladins
 
 ## v1.5.0

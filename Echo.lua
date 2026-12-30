@@ -99,7 +99,9 @@ function ns.RefreshEcho()
     local db = ns.db
     if not db then return end
     local seal, stacks = Current()
-    if not seal or not db.enabled then
+    -- the same rules as the crescents, except for the test
+    local outside = not demo and not ns.state.inCombat and not ns.optionsOpen
+    if not seal or not (db.enabled or demo) or (outside and db.visibility == "combat") then
         pop = nil
         frame:SetScript("OnUpdate", nil)
         frame:Hide()
@@ -108,7 +110,7 @@ function ns.RefreshEcho()
     frame:ClearAllPoints()
     frame:SetPoint("BOTTOM", ns.display, "TOP", 0, db.echoY)
     frame:SetSize(db.echoSize * 1.3 * MAX_ECHOES, db.echoSize)
-    frame:SetAlpha(db.alpha)
+    frame:SetAlpha(db.alpha * (outside and db.visibility == "fade" and db.oocAlpha or 1))
     local r, g, b = ns.Color(seal)
     for i, dot in ipairs(dots) do
         local filled = i <= stacks
@@ -214,6 +216,7 @@ end
 local events = CreateFrame("Frame")
 ns.echoEvents = events
 local watching = false
+local swingEvent   -- true / false: could the swing event be registered
 
 -- Swings are only watched with the talent and the option on
 function ns.UpdateEcho()
@@ -221,7 +224,11 @@ function ns.UpdateEcho()
     local watch = ns.hasEcho and ns.db.echoPips and true or false
     if watch ~= watching then
         watching = watch
-        if watch then pcall(events.RegisterEvent, events, "PLAYER_SWING") else pcall(events.UnregisterEvent, events, "PLAYER_SWING") end
+        if watch then
+            swingEvent = pcall(events.RegisterEvent, events, "PLAYER_SWING")
+        else
+            pcall(events.UnregisterEvent, events, "PLAYER_SWING")
+        end
     end
     if not watch then Clear() else ns.RefreshEcho() end
 end
@@ -264,5 +271,6 @@ function ns.PrintEcho()
     print("|cfff5c542PalaSealTracker|r Unsealed Wrath: " .. (ns.hasEcho and "|cff44ff44learned|r" or "|cffffcc00not found|r")
         .. ", dots " .. (ns.db.echoPips and "on" or "off")
         .. ", stored: " .. (echo.seal and (echo.stacks .. "x " .. ns.SEAL_LABELS[echo.seal]) or "none")
+        .. (swingEvent == false and ", |cffff4444this client has no swing event|r" or "")
         .. ", last swing carried: " .. (lastSwing or "no swing seen yet"))
 end

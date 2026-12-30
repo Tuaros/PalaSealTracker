@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: PalaSealTracker
-## Notes: Glowing crescents on each side of your character in the colour of your active Paladin Seal (19 styles, optional flames, custom colours, swap animations, a warning when you fight without a Seal a glow when Judgement is ready and Echo dots for Unsealed Wrath). Options: /pst
+## Notes: Glowing crescents on each side of your character in the colour of your active Paladin Seal (19 styles, optional flames, custom colours, swap animations, a warning when you fight without a Seal, a glow when Judgement is ready and Echo dots for Unsealed Wrath). Options: /pst
 ## Author: Goldpress
 ## Version: 1.6.0
 ## SavedVariables: PalaSealTrackerDB

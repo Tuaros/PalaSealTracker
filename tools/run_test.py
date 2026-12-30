@@ -404,6 +404,24 @@ dl.entries[1 + ns.STYLE_BY_KEY.boneskull.index]:Click(); check(db.pips.JUSTICE =
 dotButton:Click(); dl.entries[1]:Click(); check(db.pips.JUSTICE == nil, "back to matching"); SlashCmdList.PALASEALTRACKER(""); check(not echoFrame:IsShown(), "closing the options ends the test")
 SlashCmdList.PALASEALTRACKER("echo")
 
+-- found by the review
+fresh(); db.locked = false; inCombat = true; ns.state.inCombat = false; fire("PLAYER_ENTERING_WORLD")
+check(not display:IsShown() and ns.state.inCombat, "reload in combat while unlocked: nothing in the way of the mouse")
+fresh(); db.showIdle = true; enterCombat(); cast(20375); db.missingWarn = false; ns.Flare(); tick(0.3)
+ns.state.expires = GetTime(); tick(1); check(ns.mode == "idle" and not slot().left.flash:IsShown(), "glow is cleared when the Seal ends during it")
+fresh(); enterCombat(); cast(20164); SPELLNAMES[999001] = "Seal of Command"; local known = IsPlayerSpell; IsPlayerSpell = function(id) return id ~= 999001 and known(id) end
+cast(999001); check(ns.state.seal == "JUSTICE", "a proc named like a Seal is not a cast"); SPELLNAMES[999002] = "Seal of Command"; cast(999002); check(ns.state.seal == "COMMAND", "an unlisted rank the player knows is"); IsPlayerSpell = known
+fresh(); db.expirySound, db.expiryCombat = true, false; enterCombat(); cast(20375); tick(26); check(#SOUNDS == 1, "sound played")
+AURAS = { { name = "Seal of Command", spellId = 20375, expirationTime = ns.state.expires + 0.5, duration = 30 } }; leaveCombat(); tick(2); check(#SOUNDS == 1, "corrected end time does not play it again")
+fresh(); db.expirySound = true; cast(20375); AURAS = { { name = "Seal of Command", spellId = 20375, expirationTime = GetTime() + 30, duration = 30 } }
+tick(26); check(#SOUNDS == 0, "quiet before the fight"); enterCombat(); tick(0.1); check(#SOUNDS == 1, "fight starts just before the end: sound")
+fresh(); db.visibility = "fade"; ns.TestEcho("LIGHT"); check(echoFrame.alpha > 0.99, "Echo test in full"); ns.StopEchoTest()
+SIM.talent = true; ns.UpdateEcho(); enterCombat(); cast(20375); eevent("PLAYER_SWING"); check(echoFrame.alpha > 0.99, "dots full in combat")
+leaveCombat(); check(math.abs(echoFrame.alpha - 0.35) < 0.01, "dots dimmed outside too"); db.visibility = "combat"; ns.ApplyVisual(false); check(not echoFrame:IsShown(), "and hidden with In combat")
+db.enabled = false; ns.TestEcho("LIGHT"); check(echoFrame:IsShown(), "Echo test works with the crescents off"); ns.StopEchoTest(); db.enabled = true; SIM.talent = false; ns.UpdateEcho()
+fresh(); db.locked = false; ns.ApplyVisual(false); display.scripts.OnDragStart(display); local stopped = false; display.StopMovingOrSizing = function() stopped = true end
+enterCombat(); check(stopped, "a fight ends the dragging"); db.locked = true
+
 -- other classes (last: it switches the events off)
 fresh(); PLAYERCLASS = "MAGE"; fire("ADDON_LOADED", "PalaSealTracker")
 check(next(events.events) == nil and not PalaSealTrackerMinimapButton:IsShown() and not display:IsShown(), "other classes: no events, no button")

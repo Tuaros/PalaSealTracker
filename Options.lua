@@ -467,12 +467,12 @@ local function Build()
         insets = { left = 6, right = 6, top = 6, bottom = 6 },
     })
     if panel.SetResizeBounds then
-        panel:SetResizeBounds(400, 260, 1000, 1200)
+        panel:SetResizeBounds(470, 260, 1000, 1200)
     else
-        if panel.SetMinResize then panel:SetMinResize(400, 260) end
+        if panel.SetMinResize then panel:SetMinResize(470, 260) end
         if panel.SetMaxResize then panel:SetMaxResize(1000, 1200) end
     end
-    panel:SetSize(db.optWidth, db.optHeight)
+    panel:SetSize(math.max(470, db.optWidth), db.optHeight)
     if db.optPoint then
         panel:SetPoint(db.optPoint, UIParent, db.optRelPoint or db.optPoint, db.optX or 0, db.optY or 0)
     else
@@ -638,7 +638,7 @@ local function Build()
             or "|cffffcc00Talent not learned:|r the dots stay hidden. Test still shows how they look.")
     end }
     y = y - 20
-    Check(content, "Show Echo dots", 8, y, "echoPips", "Up to three dots for the Seal copies stored by the Retribution talent Unsealed Wrath. Counted from your swings, because the game hides the buff in combat: a miss is counted too.", function() ns.UpdateEcho() end)
+    Check(content, "Show Echo dots", 8, y, "echoPips", "Up to three dots for the Seal copies stored by the Retribution talent Unsealed Wrath. Counted from your swings, because the game hides the buff in combat: a miss is counted too. They follow \"Show the crescents\" above.", function() ns.UpdateEcho() end)
     Check(content, "Show empty dots", COL2, y, "echoEmpty", "Shows the places that are not filled yet as faint dots.", function() ns.TestEcho() end)
     y = y - 28
     local testEcho = Button(content, "Test", 60, function() ns.TestEcho() end)
@@ -737,7 +737,7 @@ local function Build()
     note:SetPoint("RIGHT", content, "RIGHT", -8, 0)
     note:SetJustifyH("LEFT")
     note:SetText("Click a Seal's picture to preview it. /pst opens this window (or the minimap button), /pst lock | unlock, /pst reset puts the crescents back in place, /pst status shows the current Seal and the purge check, /pst echo shows the Echo count, /pst minimap shows or hides the minimap button.")
-    y = y - 40
+    y = y - 64
 
     content:SetHeight(-y)
 
