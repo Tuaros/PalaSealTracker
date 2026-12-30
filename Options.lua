@@ -296,6 +296,16 @@ end
 -- The list of Echo dot shapes: "match the style" first, then every shape
 local dotList
 
+-- the two textures of a dot picture: body, tint
+local function PipPicture(parent, size)
+    local tint, body = parent:CreateTexture(nil, "ARTWORK", nil, 0), parent:CreateTexture(nil, "ARTWORK", nil, 2)
+    for _, texture in ipairs({ tint, body }) do
+        texture:SetSize(size, size)
+        texture:SetPoint("CENTER")
+    end
+    return body, tint
+end
+
 local function BuildDotList()
     local COLS, CELL = 5, 44
     local lines = math.ceil(#ns.STYLES / COLS)
@@ -317,9 +327,7 @@ local function BuildDotList()
         local col, line = (i - 1) % COLS, math.floor((i - 1) / COLS)
         local entry = ListEntry(list, 8 + col * CELL, -38 - line * CELL, CELL, CELL, choose(style.key))
         entry.key = style.key
-        entry.pic = entry:CreateTexture(nil, "ARTWORK")
-        entry.pic:SetSize(32, 32)
-        entry.pic:SetPoint("CENTER")
+        entry.pic, entry.tint = PipPicture(entry, 36)
         Tooltip(entry, style.label)
     end
     return list
@@ -330,7 +338,7 @@ local function ToggleDotList(button, seal)
     if dotList:IsShown() and dotList.seal == seal then dotList:Hide() return end
     dotList.seal = seal
     for _, entry in ipairs(dotList.entries) do
-        if entry.key then ns.PaintPip(entry.pic, seal, entry.key) end
+        if entry.key then ns.PaintPip(entry.pic, entry.tint, seal, entry.key) end
         entry.chosen:SetShown((entry.key or nil) == DB().pips[seal])
     end
     dotList:ClearAllPoints()
@@ -401,9 +409,7 @@ local function SealRow(parent, seal, y)
     dot:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     dot:SetBackdropColor(0, 0, 0, 0.5)
     dot:SetBackdropBorderColor(1, 1, 1, 0.35)
-    dot.pic = dot:CreateTexture(nil, "ARTWORK")
-    dot.pic:SetSize(20, 20)
-    dot.pic:SetPoint("CENTER")
+    dot.pic, dot.tint = PipPicture(dot, 22)
     dot.dotSeal = seal
     dot:SetScript("OnClick", function(self) ToggleDotList(self, seal) end)
     Tooltip(dot, "Echo dots", "Shape of this Seal's Echo dots. They match its style unless you choose another one.")
@@ -428,7 +434,7 @@ local function SealRow(parent, seal, y)
         flames:SetChecked(ns.Flames(seal) or style.builtInFlames)
         if style.builtInFlames then flames:Disable() else flames:Enable() end
         swatch:SetBackdropColor(ns.Color(seal))
-        ns.PaintPip(dot.pic, seal)
+        ns.PaintPip(dot.pic, dot.tint, seal)
     end
     sealRows[#sealRows + 1] = row
     return row

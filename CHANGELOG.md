@@ -2,7 +2,7 @@
 
 ## v1.6.0
 
-- New: Echo dots for the Retribution talent Unsealed Wrath. Up to three dots show your stored Seal copies, shaped to match the Seal's style (feathers for wings, links for chains...) or any shape you pick. They only show if you have the talent
+- New: Echo dots for the Retribution talent Unsealed Wrath. Up to three dots show your stored Seal copies, drawn as small objects that match the Seal's style (feathers for wings, steel links for chains, a skull with glowing eyes...) or any shape you pick. They only show if you have the talent
 - New: the crescents can empty as the Seal runs out, from the top or from both ends
 - New: a sound shortly before the Seal ends, with a choice of sounds and of how early it plays
 - New: show the crescents always, only in combat, or dimmed out of combat

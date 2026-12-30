@@ -28,7 +28,8 @@ for i = 1, MAX_ECHOES do
     dot.glow = frame:CreateTexture(nil, "BORDER")
     dot.glow:SetTexture(ns.MEDIA .. "pip_glow.png")
     dot.glow:SetBlendMode("ADD")
-    dot.body = frame:CreateTexture(nil, "ARTWORK")
+    dot.tint = frame:CreateTexture(nil, "ARTWORK", nil, 0)
+    dot.body = frame:CreateTexture(nil, "ARTWORK", nil, 2)
     dots[i] = dot
 end
 ns.echoDots = dots
@@ -40,19 +41,25 @@ function ns.PipStyle(seal)
     return ns.Theme(seal)
 end
 
-function ns.PaintPip(texture, seal, key)
+-- A dot is two pictures: tint (glass, runes, fire, coloured rim) takes the Seal colour, body (metal, bone,
+-- stone and the highlights) lies on top in its own colours.
+function ns.PaintPip(body, tint, seal, key)
     local r, g, b = ns.Color(seal)
-    texture:SetTexture(ns.MEDIA .. "pip_" .. (key or ns.PipStyle(seal)) .. ".png")
-    texture:SetVertexColor(r + (1 - r) * 0.35, g + (1 - g) * 0.35, b + (1 - b) * 0.35)
+    local file = ns.MEDIA .. "pip_" .. (key or ns.PipStyle(seal))
+    tint:SetTexture(file .. "_tint.png")
+    tint:SetVertexColor(r + (1 - r) * 0.15, g + (1 - g) * 0.15, b + (1 - b) * 0.15)
+    body:SetTexture(file .. ".png")
 end
 
 local function PlaceDot(i, scale)
     local size = ns.db.echoSize
     local x = (i - (MAX_ECHOES + 1) / 2) * size * 1.3
     local dot = dots[i]
-    dot.body:ClearAllPoints()
-    dot.body:SetPoint("CENTER", frame, "CENTER", x, 0)
-    dot.body:SetSize(size * scale, size * scale)
+    for _, texture in ipairs({ dot.tint, dot.body }) do
+        texture:ClearAllPoints()
+        texture:SetPoint("CENTER", frame, "CENTER", x, 0)
+        texture:SetSize(size * scale, size * scale)
+    end
     dot.glow:ClearAllPoints()
     dot.glow:SetPoint("CENTER", frame, "CENTER", x, 0)
     dot.glow:SetSize(size * 2 * scale, size * 2 * scale)
@@ -105,10 +112,12 @@ function ns.RefreshEcho()
     local r, g, b = ns.Color(seal)
     for i, dot in ipairs(dots) do
         local filled = i <= stacks
-        ns.PaintPip(dot.body, seal)
-        dot.body:SetDesaturated(not filled)
-        dot.body:SetAlpha(filled and 1 or 0.25)
-        dot.body:SetShown(filled or db.echoEmpty)
+        ns.PaintPip(dot.body, dot.tint, seal)
+        for _, texture in ipairs({ dot.tint, dot.body }) do
+            texture:SetDesaturated(not filled)
+            texture:SetAlpha(filled and 1 or 0.25)
+            texture:SetShown(filled or db.echoEmpty)
+        end
         dot.glow:SetVertexColor(r, g, b)
         dot.glow:SetAlpha(0.5)
         dot.glow:SetShown(filled)

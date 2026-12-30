@@ -156,7 +156,7 @@ ns.DEFAULTS = {
     visibility = "always", oocAlpha = 0.35,
     drain = "off",
     expirySound = false, expirySoundKey = "ping", expiryCombat = true,
-    echoPips = true, echoSize = 26, echoY = 6, echoEmpty = true, echoReady = 3,
+    echoPips = true, echoSize = 32, echoY = 6, echoEmpty = true, echoReady = 3,
     pips = {},   -- Echo dot shape per Seal; empty: the shape of the Seal's crescent style
     minimap = true, minimapAngle = 200,
     animation = "fade", animTime = 0.35,
