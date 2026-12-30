@@ -406,11 +406,19 @@ issecretvalue = function(v) return v == "SECRET" end; local usable = C_Spell.IsS
 SIM.buffUp = true; cast(20164); tick(3); poke(); check(ns.state.seal == "JUSTICE", "hidden answers clear nothing"); SlashCmdList.PALASEALTRACKER("status"); C_Spell.IsSpellUsable = usable; issecretvalue = nil
 SIM.buffUp = false
 
+-- the tip about the Cooldown Manager
+local said = {}; local realPrint = print; print = function(...) said[#said + 1] = tostring((...)) end
+local function tips() local n = 0; for _, line in ipairs(said) do if line:find("tip:", 1, true) then n = n + 1 end end return n end
+fresh(); db.trackerFound, db.trackerHint = nil, nil; SIM.buffApi = false; SIM.buffUp = true
+leaveCombat(); tick(4); local none = tips(); enterCombat(); cast(20164); tick(2); poke(); local during = tips(); leaveCombat(); tick(4); local after = tips()
+enterCombat(); cast(20164); tick(2); poke(); leaveCombat(); tick(4); local again = tips(); print = realPrint
+check(none == 0 and during == 0 and after == 1 and again == 1, "tip: not before a fight, not in it, once after it")
+check(ns.TrackerStatus():find("Recommended"), "options recommend it")
 -- Blizzard's Cooldown Manager
 local entry = { cooldownInfo = { spellID = 1, linkedSpellIDs = { 20375, 20164 } }, isActive = true }
 local other = { cooldownInfo = { spellID = 25780, linkedSpellIDs = {} }, isActive = true }
 BuffBarCooldownViewer = { shown = true, IsVisible = function(v) return v.shown end, GetChildren = function() return other, {}, entry end }
-fresh(); SIM.buffApi = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(2); poke(); check(ns.state.trackerSeen, "Cooldown Manager followed")
+fresh(); SIM.buffApi = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(2); poke(); check(ns.state.trackerSeen, "Cooldown Manager followed"); check(db.trackerFound and ns.TrackerStatus():find("Following"), "options say it is followed"); db.trackerHint = nil; ns.TrackerHint(); check(db.trackerHint == nil, "no tip for players who have it")
 SIM.silenced = true; poke(); check(ns.state.seal == "JUSTICE", "silenced: Seal stays")
 entry.isActive = false; SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(0.8); check(ns.state.seal == nil and ns.lastRemoval:find("^Cooldown Manager"), "cancelled during a silence: noticed at once")
 tick(1.6); check(ns.mode == "missing", "and warned about")

@@ -26,7 +26,7 @@ Copy the addon into `Interface\AddOns\PalaSealTracker`, so that `PalaSealTracker
 
 ## Noticing a lost Seal in combat
 
-Addons cannot read your buffs in combat. For the best result, open Blizzard's Cooldown Manager settings and put **Seals** under Tracked Buffs or Tracked Bars: the addon then follows it, even while you are silenced. Without it, the addon watches whether Judgement can be used.
+Addons cannot read your buffs in combat. For the best result, go to Esc > Options > Gameplay Enhancements > Cooldown Manager, enable it, open Advanced Cooldown Settings and put **Seals** under Tracked Bars or Tracked Buffs: the addon then follows it, even while you are silenced. Without it, the addon watches whether Judgement can be used.
 
 ## Commands
 

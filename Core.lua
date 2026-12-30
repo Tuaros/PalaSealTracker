@@ -1179,6 +1179,7 @@ function ns.QueueCombatCheck()
             if state.lost then pcall(BringBack) end
             return
         end
+        pcall(ns.LookForTracker)
         local ok, why, needed = pcall(SealGone)
         if ok and why then
             strikes = strikes + 1
@@ -1195,6 +1196,33 @@ function ns.QueueCombatCheck()
             strikes = 0
         end
     end)
+end
+
+-- Recommend the Cooldown Manager to players whose Seals it does not show. The answer is only sure in a fight
+-- with a Seal up (its bars can be set to show in combat only), so it is looked up then and told afterwards.
+ns.TRACKER_HOW = "Esc > Options > Gameplay Enhancements > Cooldown Manager: enable it, open Advanced Cooldown Settings and put Seals under Tracked Bars or Tracked Buffs"
+
+function ns.LookForTracker()
+    if not (InCombatLockdown() and state.seal) or GetTime() - state.castAt < 1 then return end
+    local found = TrackerSignal() == "yes"
+    if found ~= ns.db.trackerFound then
+        ns.db.trackerFound = found
+        if ns.RefreshOptions then ns.RefreshOptions() end
+    end
+end
+
+function ns.TrackerHint()
+    if ns.db.trackerFound ~= false or ns.db.trackerHint or not ns.db.combatCheck then return end
+    ns.db.trackerHint = true   -- once per account
+    print("|cfff5c542PalaSealTracker|r tip: the game hides your buffs from addons in combat. If Blizzard's Cooldown Manager shows your Seals, this addon can follow it and notices a lost Seal at once, even while you are silenced. "
+        .. ns.TRACKER_HOW .. ". Everything else works without it. (This tip is shown only once.)")
+end
+
+-- for the options window
+function ns.TrackerStatus()
+    if not ns.db.combatCheck then return "|cff999999Off:|r in combat only the timer ends a Seal." end
+    if ns.db.trackerFound then return "|cff44ff44Following Blizzard's Cooldown Manager:|r a lost Seal is noticed at once." end
+    return "|cffffcc00Recommended:|r let Blizzard's Cooldown Manager show your Seals, then a lost Seal is noticed even during a silence. " .. ns.TRACKER_HOW .. "."
 end
 
 function ns.CombatCheckStatus()
@@ -1245,7 +1273,10 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "PLAYER_REGEN_ENABLED" then
         state.inCombat = false
         state.lost = nil
-        if ns.db then ns.ApplyVisual(false) end
+        if ns.db then
+            ns.ApplyVisual(false)
+            C_Timer.After(3, ns.TrackerHint)
+        end
         QueueSync(0.5)
     elseif event == "PLAYER_ENTERING_WORLD" then
         state.inCombat = InCombatLockdown() and true or false

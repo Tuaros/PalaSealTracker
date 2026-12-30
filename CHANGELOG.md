@@ -12,7 +12,7 @@
 - Fixed: a Seal cancelled right after casting it stayed on screen
 - Fixed: a silence or stun could make the addon think your Seal was gone. A Seal cleared by mistake now comes back by itself
 - The options window is a little wider at its smallest, so nothing is cut off
-- New: if Blizzard's Cooldown Manager shows your Seals (Tracked Buffs or Tracked Bars), the addon follows it in combat, so it knows at once when a Seal is cancelled or purged, even during a silence
+- New: if Blizzard's Cooldown Manager shows your Seals (Tracked Buffs or Tracked Bars), the addon follows it in combat, so it knows at once when a Seal is cancelled or purged, even during a silence. If you do not have that set up, a tip appears once in chat and in the options
 - Removed: the glow when Judgement is ready
 - The addon no longer runs on characters that are not Paladins
 
