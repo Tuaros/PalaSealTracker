@@ -126,7 +126,7 @@ if not PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") en
 SlashCmdList.PALASEALTRACKER("")
 check(not PalaSealTrackerOptions:IsShown() and ns.preview == nil, "/pst closes options and ends preview")
 -- ===== purge check =====
-local function reset() PalaSealTrackerDB.buffSignalOK = nil; for k in pairs(ns.learn) do ns.learn[k] = false end end
+local function reset() end
 -- 1) client that hides everything in combat: a seal must never be cleared early
 reset(); SIM.blindInCombat = true; inCombat = true
 SIM.buffUp = true; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
@@ -136,21 +136,22 @@ SIM.blindInCombat = false; inCombat = false; tick(31)
 -- 2) buff check works in combat: purge is noticed within a second
 reset(); inCombat = true; SIM.buffUp = true
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3)
-check(ns.state.seal == "COMMAND" and ns.learn.buffYes, "buff check learned in combat")
-SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1)
-check(ns.state.seal == nil and ns.lastRemoval == "buff", "purge noticed in combat (buff check)")
--- 3) Judgement is never asked
-reset(); SIM.buffApi = false; SIM.buffUp = true; inCombat = true
+check(ns.state.seal == "COMMAND" and ns.state.buffSeen, "buff seen in combat")
+SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1.2)
+check(ns.state.seal == nil and ns.lastRemoval:find("^buff"), "purge noticed in combat (buff check)")
+-- 3) only Judgement answers
+SIM.buffApi = false; SIM.buffUp = true; inCombat = true
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3)
-SIM.buffUp = false; for i = 1, 5 do fire("UNIT_AURA", "player"); tick(0.5) end
-check(ns.state.seal == "JUSTICE", "unusable Judgement does not clear the Seal")
+check(ns.state.seal == "JUSTICE" and ns.state.judgementSeen, "Judgement seen usable")
+SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1.2)
+check(ns.state.seal == nil and ns.lastRemoval:find("^Judgement"), "cancelled Seal noticed in combat (Judgement check)")
 -- 3b) a signal proved with one Seal, or in an earlier fight, must not clear another Seal
 local function leaveCombat() inCombat = false; fire("PLAYER_REGEN_ENABLED"); tick(1) end
 local function enterCombat() fire("PLAYER_REGEN_DISABLED"); inCombat = true; tick(1) end
 local function poke() for i = 1, 5 do fire("UNIT_AURA", "player"); fire("SPELL_UPDATE_USABLE"); tick(0.5) end end
 reset(); SIM.buffApi = true; SIM.buffUp = true; inCombat = true
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(3); poke()
-check(ns.learn.buffYes, "buff check proved with Seal of Command")
+check(ns.state.buffSeen, "buff seen for Seal of Command")
 SIM.hiddenBuffID = 20164
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164); tick(3); poke()
 check(ns.state.seal == "JUSTICE", "a Seal whose own buff was never seen is kept")
@@ -161,7 +162,7 @@ PalaSealTrackerDB.judgementSignalOK, PalaSealTrackerDB.buffSignalOK = true, true
 SIM.blindInCombat = true; enterCombat(); tick(2); poke()
 check(ns.state.seal == "COMMAND", "a later fight where both signals are hidden keeps the Seal")
 SIM.blindInCombat = false; leaveCombat(); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(2)
-enterCombat(); SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1)
+enterCombat(); SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(1.2)
 check(ns.state.seal == nil, "Seal cast before the fight, purged in it: noticed")
 AURAS = {}; SIM.buffApi = false; inCombat = true
 -- 4) option off: nothing cleared
@@ -390,13 +391,19 @@ db.enabled = false; ns.TestEcho("LIGHT"); check(echoFrame:IsShown(), "Echo test 
 fresh(); db.locked = false; ns.ApplyVisual(false); display.scripts.OnDragStart(display); local stopped = false; display.StopMovingOrSizing = function() stopped = true end
 enterCombat(); check(stopped, "a fight ends the dragging"); db.locked = true
 
--- silence
-fresh(); reset(); SIM.buffApi = false; db.judgementSignalOK = true; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
-SIM.silenced = true; SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "silenced: Seal stays, whatever was learned before")
+-- silence, stun and real loss of the Seal
+fresh(); SIM.buffApi = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
+SIM.silenced = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "silenced: Seal stays")
 SIM.silenced = false; poke(); check(ns.state.seal == "JUSTICE", "and after it")
-fresh(); SIM.buffApi = true; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
-SIM.buffUp = false; poke(); check(ns.state.seal == nil and ns.lastRemoval == "buff", "readable buff: a real purge is noticed")
+C_LossOfControl = { GetActiveLossOfControlDataCount = function() return 1 end }; SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE", "stunned: Judgement is not believed")
+C_LossOfControl = nil; poke(); check(ns.state.seal == nil, "Seal cancelled in combat: noticed")
+tick(1.5); check(ns.mode == "missing", "and warned about"); poke(); check(ns.state.seal == nil, "a cancelled Seal does not come back")
 SIM.buffUp = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "wrongly cleared Seal comes back by itself")
+SIM.silenced = true; SIM.buffUp = false; poke(); SIM.silenced = false; poke(); check(ns.state.seal == nil, "lost during a silence: noticed after it")
+cast(20375); check(ns.state.lost == nil and ns.state.seal == "COMMAND", "new cast wins")
+SIM.buffUp = false; fire("SPELL_UPDATE_USABLE"); tick(1); check(ns.state.seal == "COMMAND", "not cleared right after a cast")
+issecretvalue = function(v) return v == "SECRET" end; local usable = C_Spell.IsSpellUsable; C_Spell.IsSpellUsable = function() return "SECRET", "SECRET" end
+SIM.buffUp = true; cast(20164); tick(3); poke(); check(ns.state.seal == "JUSTICE", "hidden answers clear nothing"); SlashCmdList.PALASEALTRACKER("status"); C_Spell.IsSpellUsable = usable; issecretvalue = nil
 SIM.buffUp = false
 
 -- other classes (last: it switches the events off)

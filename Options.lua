@@ -658,19 +658,12 @@ local function Build()
 
     Heading(content, "Seal timer", y); y = y - 30
     Check(content, "Learn duration from buff", 8, y, "learnDuration", "Out of combat the addon reads your real Seal buff and uses its duration for the timer, so the timer matches your server without guessing.")
-    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. It asks the game for your Seal buff. If the game hides that in combat, nothing is removed and the timer alone counts.")
+    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. Buffs are hidden from addons in combat, so it watches whether Judgement, which needs a Seal, can be used while your Seal spell can. If it gets something wrong, turn it off: then the timer alone counts.")
     y = y - 26
     local statusText = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("TOPLEFT", content, "TOPLEFT", 12, y - 4)
-    statusText:SetPoint("RIGHT", content, "RIGHT", -96, 0)
+    statusText:SetPoint("RIGHT", content, "RIGHT", -8, 0)
     statusText:SetJustifyH("LEFT")
-    local relearn = Button(content, "Relearn", 80, function()
-        DB().buffSignalOK = nil
-        for key in pairs(ns.learn) do ns.learn[key] = false end
-        ns.RefreshOptions()
-    end)
-    relearn:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, y)
-    Tooltip(relearn, "Relearn", "Forget what the purge check learned and learn it again (after a game patch, for example).")
     controls[#controls + 1] = { Refresh = function() statusText:SetText("Purge check: " .. ns.CombatCheckStatus()) end }
     y = y - 34
     Slider(content, "Seal duration (timer)", 8, y, 10, 120, 1, function() return DB().duration end,
