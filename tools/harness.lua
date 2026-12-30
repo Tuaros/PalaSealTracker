@@ -91,6 +91,8 @@ function UnitIsDeadOrGhost() return DEAD or false end
 function UnitClass() return "x", PLAYERCLASS or "PALADIN" end
 SIM = { buffUp = false, blindInCombat = false, buffApi = true, judgementWorks = true }
 C_Spell.IsSpellUsable = function(id)
+  if SIM.silenced then return false, false end
+  if id ~= 20271 then return true, false end
   if SIM.blindInCombat and inCombat then return false, false end
   if not SIM.judgementWorks then return true, false end
   return SIM.buffUp, false

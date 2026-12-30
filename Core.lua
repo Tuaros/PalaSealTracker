@@ -1023,6 +1023,7 @@ local function OnCast(spellID)
         return
     end
     state.known = true
+    state.lost = nil
     state.seal, state.lastSeal = seal, seal
     state.spellID = spellID
     state.buffSeen, state.judgementSeen = false, false
@@ -1127,18 +1128,33 @@ end
 -- "no Seal" out of combat when the buff list confirms there is none. Until then nothing is cleared.
 -- On top of that, a signal must have said "Seal present" for the current cast in the current fight before
 -- its "no" counts: a buff can have another ID than its spell, and some fights may hide more than others.
+-- Silence and stuns make Judgement unusable too, so its "no" is ignored while the Seal spell itself cannot be
+-- cast either. And should a Seal be cleared by mistake, it comes back as soon as a signal shows it again.
 -- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
 --------------------------------------------------------------------------
 
+-- Silenced, stunned, feared...: true, false or nil (cannot tell). Casting a Seal needs no Seal, so if that is
+-- not possible either (and not for lack of mana), an unusable Judgement says nothing about the Seal.
+local function CannotCast(fn)
+    if C_LossOfControl and C_LossOfControl.GetActiveLossOfControlDataCount then
+        local ok, count = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
+        if ok and not Secret(count) and type(count) == "number" and count > 0 then return true end
+    end
+    local ok, usable, noMana = pcall(fn, state.spellID or 21084)   -- 21084: Seal of Righteousness, rank 1
+    if not ok or Secret(usable) or Secret(noMana) then return nil end
+    return not usable and not noMana
+end
+
 local function JudgementState()
-    -- returns "yes" (usable, or only short of mana), "no" (unusable), or nil (cannot tell)
+    -- returns "yes" (usable, or only short of mana), "no" (unusable), or nil (cannot tell); then noMana
     local fn = (C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell
     if not fn then return nil end
     if IsPlayerSpell and not IsPlayerSpell(JUDGEMENT_ID) then return nil end
     local ok, usable, noMana = pcall(fn, JUDGEMENT_ID)
     if not ok or Secret(usable) or Secret(noMana) then return nil end
-    if usable or noMana then return "yes" end
+    if usable or noMana then return "yes", noMana end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
+    if CannotCast(fn) ~= false then return nil end
     return "no"
 end
 
@@ -1185,18 +1201,38 @@ end
 
 function ns.LearnFromSeal() end   -- "yes" answers are only learned in combat (see SignalsSayGone)
 
+-- A Seal the check has cleared, but that is still there after all: Judgement is usable or the buff is listed
+local function BringBack()
+    local lost = state.lost
+    if GetTime() >= lost.expires then state.lost = nil return end
+    local judgement, noMana = JudgementState()
+    local trusted = ns.db.judgementSignalOK or (learn.judgementYes and learn.judgementNo)
+    if SealBuffState() == "yes" or (trusted and judgement == "yes" and not noMana) then
+        state.seal, state.expires, state.lost = lost.seal, lost.expires, nil
+        alertFor = nil
+        ScheduleExpirySound()
+        ns.ApplyVisual(true)
+    end
+end
+
 local checkQueued, strikes = false, 0
 function ns.QueueCombatCheck()
-    if checkQueued or not ns.db.combatCheck or not state.seal then return end
+    if checkQueued or not ns.db.combatCheck or not (state.seal or state.lost) then return end
     checkQueued = true
     C_Timer.After(0.3, function()
         checkQueued = false
-        if not state.seal or not InCombatLockdown() then strikes = 0 return end
+        if not InCombatLockdown() then strikes, state.lost = 0, nil return end
+        if not state.seal then
+            strikes = 0
+            if state.lost then pcall(BringBack) end
+            return
+        end
         local ok, gone, why = pcall(SignalsSayGone)
         if ok and gone then
             strikes = strikes + 1
             if strikes >= 2 then
                 strikes = 0
+                state.lost = { seal = state.seal, expires = state.expires }
                 state.seal = nil
                 ns.lastRemoval = why
                 ns.ApplyVisual(true)
@@ -1249,7 +1285,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
             if InCombatLockdown() then ns.QueueCombatCheck() else QueueSync(0.25) end
         end
     elseif event == "SPELL_UPDATE_USABLE" then
-        if ns.db and state.seal and InCombatLockdown() then ns.QueueCombatCheck() end
+        if ns.db and (state.seal or state.lost) and InCombatLockdown() then ns.QueueCombatCheck() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- a new fight: both signals must show the Seal again before they may clear it
         state.buffSeen, state.judgementSeen = false, false
@@ -1262,6 +1298,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         end
     elseif event == "PLAYER_REGEN_ENABLED" then
         state.inCombat = false
+        state.lost = nil
         if ns.db then ns.ApplyVisual(false) end
         QueueSync(0.5)
     elseif event == "PLAYER_ENTERING_WORLD" then
@@ -1269,7 +1306,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if ns.db then ns.ApplyVisual(false) end
         QueueSync(1)
     elseif event == "PLAYER_DEAD" then
-        state.seal = nil
+        state.seal, state.lost = nil, nil
         if ns.db then ns.ApplyVisual(false) end
     elseif event == "PLAYER_ALIVE" then
         if ns.db then ns.ApplyVisual(false) end

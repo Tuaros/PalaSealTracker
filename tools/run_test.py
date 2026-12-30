@@ -422,6 +422,18 @@ db.enabled = false; ns.TestEcho("LIGHT"); check(echoFrame:IsShown(), "Echo test 
 fresh(); db.locked = false; ns.ApplyVisual(false); display.scripts.OnDragStart(display); local stopped = false; display.StopMovingOrSizing = function() stopped = true end
 enterCombat(); check(stopped, "a fight ends the dragging"); db.locked = true
 
+-- silence
+fresh(); db.judgementSignalOK = true; SIM.silenced = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(3); poke()
+check(ns.state.judgementSeen, "Judgement seen usable")
+SIM.silenced = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "silenced: Seal stays")
+SIM.silenced = false; poke(); check(ns.state.seal == "JUSTICE", "and after it")
+SIM.buffUp = false; poke(); check(ns.state.seal == nil, "real purge still noticed")
+tick(1); check(ns.mode == "missing", "and warned about"); poke(); check(ns.state.seal == nil, "a purged Seal does not come back")
+SIM.buffUp = true; poke(); check(ns.state.seal == "JUSTICE" and ns.mode == "active", "wrongly cleared Seal comes back by itself")
+SIM.silenced = true; SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE", "purged while silenced: not known yet"); SIM.silenced = false; poke(); check(ns.state.seal == nil, "noticed when the silence ends")
+cast(20375); check(ns.state.lost == nil and ns.state.seal == "COMMAND", "new cast wins")
+SIM.buffUp = false
+
 -- other classes (last: it switches the events off)
 fresh(); PLAYERCLASS = "MAGE"; fire("ADDON_LOADED", "PalaSealTracker")
 check(next(events.events) == nil and not PalaSealTrackerMinimapButton:IsShown() and not display:IsShown(), "other classes: no events, no button")
