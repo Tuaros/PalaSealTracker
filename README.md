@@ -18,13 +18,15 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 - Resizable options window and a minimap button
 - Light: nothing runs in the background when there is nothing to show
 
-The check that notices a Seal removed in combat is experimental. It clears nothing until it has proved itself on your client.
-
 ![Echo dots](docs/echo_dots.png)
 
 ## Install
 
 Copy the addon into `Interface\AddOns\PalaSealTracker`, so that `PalaSealTracker.toc` is directly inside that folder.
+
+## Noticing a lost Seal in combat
+
+Addons cannot read your buffs in combat. For the best result, open Blizzard's Cooldown Manager settings and put **Seals** under Tracked Buffs or Tracked Bars: the addon then follows it, even while you are silenced. Without it, the addon watches whether Judgement can be used.
 
 ## Commands
 

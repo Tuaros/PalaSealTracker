@@ -953,7 +953,7 @@ local function OnCast(spellID)
     state.lost = nil
     state.seal, state.lastSeal = seal, seal
     state.spellID = spellID
-    state.buffSeen, state.judgementSeen = false, false
+    state.buffSeen, state.judgementSeen, state.trackerSeen = false, false, false
     state.castAt = GetTime()
     state.expires = GetTime() + ns.db.duration
     state.total = ns.db.duration
@@ -1044,13 +1044,16 @@ end
 -- In-combat purge check
 --
 -- The combat log cannot be used on this server (SealGlow found that just registering for it makes the
--- game block the addon), and buffs are hidden in combat. Two questions may still be answered:
+-- game block the addon), and buffs are hidden in combat. Three questions may still be answered:
+--   0. "Is the Seals entry of Blizzard's own Cooldown Manager active?" The game works that out itself, so it is
+--      right in combat and during silences. It needs the entry to be shown (Tracked Buffs or Tracked Bars).
+--      Only plain fields are read; nothing of Blizzard's is called or changed. If it answers, it decides.
 --   1. "Do I have the buff with this spell ID?" - on clients that answer it.
 --   2. "Can Judgement be used?" It needs an active Seal. But silences, stuns and school lockouts stop it too,
 --      so its "no" only counts while the Seal spell itself CAN be cast: that is a Holy spell as well and
 --      needs no Seal, so whatever blocks spells blocks both.
--- A "no" only counts after a "yes" for the current cast in the current fight, and three times in a row
--- (0.3 sec apart). A Seal cleared by mistake comes back as soon as the same signal shows it again.
+-- A "no" only counts after a "yes" for the current cast in the current fight, and two or three times in a
+-- row (0.3 sec apart). A Seal cleared by mistake comes back as soon as the same signal shows it again.
 --------------------------------------------------------------------------
 
 local function SealBuffState()
@@ -1090,21 +1093,64 @@ local function JudgementSignal()
     if Usable(state.spellID or 21084) == "yes" then return "no" end   -- 21084: Seal of Righteousness, rank 1
 end
 
+-- Blizzard's Cooldown Manager: "yes" / "no" for its Seal entries, nil if it shows none (or hides the answer)
+local TRACKERS = { "BuffBarCooldownViewer", "BuffIconCooldownViewer" }
+
+local function IsSealEntry(info)
+    if type(info) ~= "table" then return false end
+    local function seal(id) return type(id) == "number" and not Secret(id) and (SEAL_SPELL_IDS[id] or id == state.spellID) and true or false end
+    if seal(info.spellID) or seal(info.overrideSpellID) then return true end
+    if type(info.linkedSpellIDs) == "table" then
+        for _, id in ipairs(info.linkedSpellIDs) do if seal(id) then return true end end
+    end
+    return false
+end
+
+local function ReadTrackers()
+    local answer
+    for _, name in ipairs(TRACKERS) do
+        local viewer = _G[name]
+        if viewer and viewer:IsVisible() then   -- hidden viewers stop updating
+            for _, item in ipairs({ viewer:GetChildren() }) do
+                if IsSealEntry(item.cooldownInfo) then
+                    local active = item.isActive
+                    if not Secret(active) then
+                        if active == true then return "yes" end
+                        if active == false then answer = "no" end
+                    end
+                end
+            end
+        end
+    end
+    return answer
+end
+
+local function TrackerSignal()
+    local ok, answer = pcall(ReadTrackers)
+    return ok and answer or nil
+end
+
 -- the raw answers, for /pst status
 local function Answers()
-    return "Judgement " .. (Usable(JUDGEMENT_ID) or "hidden") .. ", Seal spell " .. (Usable(state.spellID or 21084) or "hidden")
+    return "Cooldown Manager " .. (TrackerSignal() or "shows no Seals") .. ", Judgement " .. (Usable(JUDGEMENT_ID) or "hidden") .. ", Seal spell " .. (Usable(state.spellID or 21084) or "hidden")
         .. ", control " .. (ControlCount() or "hidden") .. ", buff " .. (SealBuffState() or "hidden")
 end
 
--- returns "buff" or "Judgement" when that signal says the Seal is gone
+-- returns the name of the signal that says the Seal is gone, and how often it must say so
 local function SealGone()
     if not InCombatLockdown() then return nil end
+    local tracker = TrackerSignal()
+    if tracker == "yes" then state.trackerSeen = true return nil end
+    if tracker == "no" and state.trackerSeen then
+        if GetTime() - state.castAt < 1 then return nil end   -- between two Seals
+        return "Cooldown Manager", 2
+    end
     local buff, judgement = SealBuffState(), JudgementSignal()
     if buff == "yes" then state.buffSeen = true end
     if judgement == "yes" then state.judgementSeen = true end
     if GetTime() - state.castAt < 1.5 or buff == "yes" then return nil end
-    if state.buffSeen and buff == "no" then return "buff" end
-    if state.judgementSeen and judgement == "no" then return "Judgement" end
+    if state.buffSeen and buff == "no" then return "buff", 3 end
+    if state.judgementSeen and judgement == "no" then return "Judgement", 3 end
 end
 
 SealProbe = function() if state.seal then SealGone() end end
@@ -1113,7 +1159,7 @@ SealProbe = function() if state.seal then SealGone() end end
 local function BringBack()
     local lost = state.lost
     if GetTime() >= lost.expires then state.lost = nil return end
-    if SealBuffState() == "yes" or (lost.why == "Judgement" and JudgementSignal() == "yes") then
+    if TrackerSignal() == "yes" or SealBuffState() == "yes" or (lost.why == "Judgement" and JudgementSignal() == "yes") then
         state.seal, state.expires, state.lost = lost.seal, lost.expires, nil
         alertFor = nil
         ScheduleExpirySound()
@@ -1133,10 +1179,10 @@ function ns.QueueCombatCheck()
             if state.lost then pcall(BringBack) end
             return
         end
-        local ok, why = pcall(SealGone)
+        local ok, why, needed = pcall(SealGone)
         if ok and why then
             strikes = strikes + 1
-            if strikes >= 3 then
+            if strikes >= needed then
                 strikes = 0
                 state.lost = { seal = state.seal, expires = state.expires, why = why }
                 state.seal = nil
@@ -1188,7 +1234,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if ns.db and (state.seal or state.lost) and InCombatLockdown() then ns.QueueCombatCheck() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- a new fight: the signals must show the Seal again before they may clear it
-        state.buffSeen, state.judgementSeen = false, false
+        state.buffSeen, state.judgementSeen, state.trackerSeen = false, false, false
         state.inCombat = true
         if ns.db then
             ns.QueueCombatCheck()

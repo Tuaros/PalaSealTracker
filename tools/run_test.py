@@ -406,6 +406,22 @@ issecretvalue = function(v) return v == "SECRET" end; local usable = C_Spell.IsS
 SIM.buffUp = true; cast(20164); tick(3); poke(); check(ns.state.seal == "JUSTICE", "hidden answers clear nothing"); SlashCmdList.PALASEALTRACKER("status"); C_Spell.IsSpellUsable = usable; issecretvalue = nil
 SIM.buffUp = false
 
+-- Blizzard's Cooldown Manager
+local entry = { cooldownInfo = { spellID = 1, linkedSpellIDs = { 20375, 20164 } }, isActive = true }
+local other = { cooldownInfo = { spellID = 25780, linkedSpellIDs = {} }, isActive = true }
+BuffBarCooldownViewer = { shown = true, IsVisible = function(v) return v.shown end, GetChildren = function() return other, {}, entry end }
+fresh(); SIM.buffApi = false; SIM.buffUp = true; enterCombat(); cast(20164); tick(2); poke(); check(ns.state.trackerSeen, "Cooldown Manager followed")
+SIM.silenced = true; poke(); check(ns.state.seal == "JUSTICE", "silenced: Seal stays")
+entry.isActive = false; SIM.buffUp = false; fire("UNIT_AURA", "player"); tick(0.8); check(ns.state.seal == nil and ns.lastRemoval:find("^Cooldown Manager"), "cancelled during a silence: noticed at once")
+tick(1.6); check(ns.mode == "missing", "and warned about")
+entry.isActive = true; fire("UNIT_AURA", "player"); tick(0.5); check(ns.state.seal == "JUSTICE", "and back if it is there"); SIM.silenced = false
+SIM.buffUp = false; poke(); check(ns.state.seal == "JUSTICE", "Cooldown Manager outranks Judgement")
+entry.isActive = false; cast(20375); tick(0.5); entry.isActive = true; poke(); check(ns.state.seal == "COMMAND", "changing Seals is not a loss")
+BuffBarCooldownViewer.shown = false; entry.isActive = false; SIM.buffUp = true; poke(); check(ns.state.seal == "COMMAND", "a hidden Cooldown Manager is not asked")
+SIM.buffUp = false; poke(); check(ns.state.seal == nil and ns.lastRemoval:find("^Judgement"), "then Judgement is used")
+BuffBarCooldownViewer.shown = true; entry.isActive = "SECRET"; issecretvalue = function(v) return v == "SECRET" end; SIM.buffUp = true; cast(20164); tick(2); poke(); check(ns.state.seal == "JUSTICE" and not ns.state.trackerSeen, "hidden answer ignored"); issecretvalue = nil
+BuffBarCooldownViewer.GetChildren = function() error("blocked") end; poke(); check(ns.state.seal == "JUSTICE", "errors are harmless"); BuffBarCooldownViewer = nil; SIM.buffUp = false
+
 -- other classes (last: it switches the events off)
 fresh(); PLAYERCLASS = "MAGE"; fire("ADDON_LOADED", "PalaSealTracker")
 check(next(events.events) == nil and not PalaSealTrackerMinimapButton:IsShown() and not display:IsShown(), "other classes: no events, no button")

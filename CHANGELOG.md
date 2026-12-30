@@ -10,8 +10,9 @@
 - Fixed: swap animations were cut short out of combat
 - Fixed: unlocking without an active Seal showed nothing to drag; unlocked crescents no longer catch the mouse in combat
 - Fixed: a Seal cancelled right after casting it stayed on screen
-- Fixed: a silence or stun could make the addon think your Seal was gone. The check now ignores everything that also blocks your Seal spell, and a Seal cleared by mistake comes back by itself
+- Fixed: a silence or stun could make the addon think your Seal was gone. A Seal cleared by mistake now comes back by itself
 - The options window is a little wider at its smallest, so nothing is cut off
+- New: if Blizzard's Cooldown Manager shows your Seals (Tracked Buffs or Tracked Bars), the addon follows it in combat, so it knows at once when a Seal is cancelled or purged, even during a silence
 - Removed: the glow when Judgement is ready
 - The addon no longer runs on characters that are not Paladins
 

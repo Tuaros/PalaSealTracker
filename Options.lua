@@ -658,7 +658,7 @@ local function Build()
 
     Heading(content, "Seal timer", y); y = y - 30
     Check(content, "Learn duration from buff", 8, y, "learnDuration", "Out of combat the addon reads your real Seal buff and uses its duration for the timer, so the timer matches your server without guessing.")
-    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. Buffs are hidden from addons in combat, so it watches whether Judgement, which needs a Seal, can be used while your Seal spell can. If it gets something wrong, turn it off: then the timer alone counts.")
+    Check(content, "Notice purges in combat", COL2, y, "combatCheck", "Removes the crescents when your Seal is purged or dispelled during combat. Works best with Blizzard's Cooldown Manager: put Seals under Tracked Buffs or Tracked Bars there, and this follows it even while you are silenced. Without it the addon watches whether Judgement, which needs a Seal, can be used; a Seal lost during a silence is then noticed when the silence ends.")
     y = y - 26
     local statusText = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("TOPLEFT", content, "TOPLEFT", 12, y - 4)
