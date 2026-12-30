@@ -32,6 +32,9 @@ local function newObject(kind, name, parent)
     function o:GetEffectiveScale() return 1 end
     function o:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
     function o:RegisterEvent(e) self.events[e] = true end
+    function o:UnregisterEvent(e) self.events[e] = nil end
+    function o:UnregisterAllEvents() self.events = {} end
+    function o:SetTexCoord(...) self.coord = { ... } end
     function o:RegisterUnitEvent(e) self.events[e] = true end
     function o:SetTexture(t) self.texture = t end
     function o:SetVertexColor(r, g, b) assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "bad colour"); self.color = { r, g, b } end
@@ -83,7 +86,7 @@ Minimap = CreateFrame("Frame", "Minimap")
 function Minimap:GetWidth() return 140 end
 function Minimap:GetCenter() return 1800, 900 end
 function GetCursorPosition() return 1700, 950 end
-function IsPlayerSpell(id) return true end
+function IsPlayerSpell(id) if id == 1310735 then return SIM.talent and true or false end return true end
 function UnitIsDeadOrGhost() return DEAD or false end
 function UnitClass() return "x", PLAYERCLASS or "PALADIN" end
 SIM = { buffUp = false, blindInCombat = false, buffApi = true, judgementWorks = true }

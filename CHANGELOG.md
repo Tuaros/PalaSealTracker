@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.6.0
+
+- New: Echo dots for the Retribution talent Unsealed Wrath. Up to three dots show your stored Seal copies, shaped to match the Seal's style (feathers for wings, links for chains...) or any shape you pick. They only show if you have the talent
+- New: the crescents can empty as the Seal runs out, from the top or from both ends
+- New: a sound shortly before the Seal ends, with a choice of sounds and of how early it plays
+- New: show the crescents always, only in combat, or dimmed out of combat
+- Fixed: on clients in other languages the Seal could disappear out of combat and set off a false warning
+- Fixed: swap animations were cut short out of combat
+- Fixed: unlocking without an active Seal showed nothing to drag; unlocked crescents no longer catch the mouse in combat
+- Fixed: a Seal cancelled right after casting it stayed on screen
+- The addon no longer runs on characters that are not Paladins
+
 ## v1.5.0
 
 - New: a warning when you are in combat without a Seal. Pick its colour and effect (Blink, Heartbeat, Breathe or Steady), let the screen edges light up too, and add a sound if you like

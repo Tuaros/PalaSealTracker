@@ -12,10 +12,16 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 - Swap animations: crossfade, zoom, flip, sweep in and flash
 - Warning when you are in combat without a Seal: your own colour, four effects, glowing screen edges and an optional sound
 - Glow when Judgement is ready again
+- Echo dots for the Retribution talent Unsealed Wrath, shaped to match each Seal's style
+- Crescents that empty as the Seal runs out (optional)
+- Sound before the Seal ends (optional)
+- Show always, only in combat, or dimmed out of combat
 - Resizable options window and a minimap button
 - No constantly running loops while no Seal is active
 
 The check that notices a Seal removed in combat is experimental. It clears nothing until it has proved itself on your client.
+
+![Echo dots](docs/echo_dots.png)
 
 ## Install
 
@@ -29,6 +35,7 @@ Copy the addon into `Interface\AddOns\PalaSealTracker`, so that `PalaSealTracker
 | `/pst lock`, `/pst unlock` | Lock the crescents, or unlock them to drag |
 | `/pst reset` | Reset the position |
 | `/pst status` | Show the current Seal and the state of the combat check |
+| `/pst echo` | Show the Echo count and whether the talent was found |
 | `/pst minimap` | Show or hide the minimap button |
 | `/pst help` | List the commands |
 

@@ -41,7 +41,7 @@ end
 
 function ns.ApplyMinimapButton()
     if not ns.db or not Minimap then return end
-    if ns.db.minimap then
+    if ns.db.minimap and not ns.otherClass then
         Place()
         button:Show()
     else
@@ -65,7 +65,7 @@ button:SetScript("OnClick", function(_, mouseButton)
         ns.db.locked = not ns.db.locked
         ns.ApplyVisual(false)
         if ns.RefreshOptions then ns.RefreshOptions() end
-        print("|cfff5c542PalaSealTracker|r " .. (ns.db.locked and "locked." or "unlocked: open the options (left-click) and drag the crescents."))
+        print("|cfff5c542PalaSealTracker|r " .. (ns.db.locked and "locked." or "unlocked: drag the crescents, then right-click again to lock them."))
     else
         ns.ToggleOptions()
     end

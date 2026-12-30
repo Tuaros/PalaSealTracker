@@ -5,7 +5,7 @@ root = sys.argv[1]
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(sys.argv[2]).read())
 ns = lua.table()
-for f in ("Core.lua", "Options.lua", "Minimap.lua"):
+for f in ("Core.lua", "Echo.lua", "Options.lua", "Minimap.lua"):
     src = open(f"{root}/{f}").read()
     chunk = lua.eval("function(src, name) return assert(load(src, name)) end")(src, f)
     chunk("PalaSealTracker", ns)
@@ -200,7 +200,7 @@ SlashCmdList.PALASEALTRACKER("minimap")
 reset(); SIM.buffApi = true; SIM.hiddenBuffID = nil; SIM.blindInCombat = false; SIM.buffUp = false; AURAS = {}
 if PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") end
 PalaSealTrackerDB.locked = true; PalaSealTrackerDB.showIdle = false; PalaSealTrackerDB.enabled = true
-PalaSealTrackerDB.warnEffect = "blink"; PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
+PalaSealTrackerDB.warnEffect = "blink"; PalaSealTrackerDB.drain = "off"; PalaSealTrackerDB.visibility = "always"; PalaSealTrackerDB.expirySound = false; PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
 PalaSealTrackerDB.duration = 30; PalaSealTrackerDB.animation = "fade"
 ns.state.seal = nil; ns.testMissing = nil; ns.preview = nil; leaveCombat(); tick(5)
 check(not display:IsShown() and display.scripts.OnUpdate == nil, "no warning and no loop out of combat")
@@ -322,5 +322,91 @@ for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") an
 local jr = ns.Color("JUSTICE"); check(painted[1] == jr, "default keeps the Seal's own colour")
 findButton("Heartbeat"):Click(); check(db.warnEffect == "beat" and ns.mode == "missing", "effect button")
 SlashCmdList.PALASEALTRACKER(""); check(not edges:IsShown(), "closing the options stops the test")
+-- ===== 1.6 =====
+local echoFrame, echoEvents = ns.echoFrame, ns.echoEvents
+local function etick(sec) for i = 1, math.floor(sec / 0.02) do tick(0.02) local s = echoFrame.scripts.OnUpdate if s and echoFrame:IsShown() then s(echoFrame, 0.02) end end end
+local function eevent(...) echoEvents.scripts.OnEvent(echoEvents, ...) end
+local function slot() for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") and f:IsShown() then return f end end end
+local function fresh()
+    for key, value in pairs(ns.DEFAULTS) do db[key] = type(value) == "table" and {} or value end
+    db.animation = "none"; AURAS = {}; SIM.buffUp = false; SIM.buffApi = false; DEAD = nil; PLAYERCLASS = nil; SOUNDS = {}
+    ns.testMissing, ns.preview = nil, nil; ns.state.seal = nil; ns.state.known = true; ns.state.lastSeal = nil
+    leaveCombat(); tick(3); ns.ApplyLayout(); ns.ApplyVisual(false)
+end
+local function cast(id) fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", id) end
+
+-- fixes
+fresh(); SPELLNAMES[20375] = "Siegel des Befehls"
+cast(20375); AURAS = { { name = "Siegel des Befehls", spellId = 20375, expirationTime = GetTime() + 30, duration = 30 } }
+tick(3); fire("UNIT_AURA", "player"); tick(1)
+check(ns.state.seal == "COMMAND", "German client: Seal kept out of combat (by ID)")
+AURAS[1].spellId = 777; fire("UNIT_AURA", "player"); tick(1)
+check(ns.state.seal == "COMMAND", "German client: Seal kept out of combat (by its translated name)")
+AURAS = {}; fire("UNIT_AURA", "player"); tick(1); check(ns.state.seal == nil, "cancelled Seal still noticed")
+fresh(); db.animation = "fade"; db.animTime = 1.5
+cast(20164); tick(3); cast(20375)
+AURAS = { { name = "Seal of Command", spellId = 20375, expirationTime = GetTime() + 30, duration = 30 } }
+fire("UNIT_AURA", "player"); tick(0.6)
+local shown = 0; for _, f in ipairs(AllFrames) do if f.parent == display and rawget(f, "left") and f:IsShown() then shown = shown + 1 end end
+check(shown == 2, "swap animation is not cut short by the buff check"); tick(2)
+fresh(); db.locked = false; ns.ApplyVisual(false)
+check(display:IsShown() and ns.mode == "idle", "unlocked: something to drag, options closed too"); db.locked = true; ns.ApplyVisual(false)
+check(not display:IsShown(), "locked again: hidden")
+fresh(); cast(20375); fire("UNIT_AURA", "player"); tick(3)
+check(ns.state.seal == nil, "Seal cancelled right after casting is noticed")
+
+-- expiry sound
+fresh(); db.expirySound = true; enterCombat(); SOUNDS = {}; cast(20375); tick(24.5)
+check(#SOUNDS == 0, "no sound too early"); tick(1); check(#SOUNDS == 1, "sound 5 seconds before the end"); tick(4); check(#SOUNDS == 1, "only once")
+cast(20375); tick(20); cast(20375); tick(20); check(#SOUNDS == 1, "recast in time: no sound"); db.warnSeconds = 8; tick(3); check(#SOUNDS == 2, "changed lead time counts at once")
+fresh(); db.expirySound = true; cast(20375); AURAS = { { name = "Seal of Command", spellId = 20375, expirationTime = GetTime() + 30, duration = 30 } }
+tick(28); check(#SOUNDS == 0, "quiet out of combat"); fresh(); db.expirySound = true; db.expiryCombat = false; cast(20375); tick(28); check(#SOUNDS == 1, "unless wanted")
+
+-- visibility
+fresh(); db.visibility = "combat"; cast(20375); tick(1)
+check(not display:IsShown(), "only in combat: hidden outside"); enterCombat(); check(display:IsShown() and ns.mode == "active", "shown when the fight starts")
+leaveCombat(); check(not display:IsShown(), "hidden after the fight")
+fresh(); db.visibility = "fade"; cast(20375); tick(1); check(math.abs(display.alpha - 0.35) < 0.01, "faded out of combat")
+enterCombat(); check(display.alpha > 0.99, "full in combat"); leaveCombat(); check(math.abs(display.alpha - 0.35) < 0.01, "faded again")
+fresh(); db.visibility = "combat"; cast(20375); tick(40); enterCombat(); check(ns.state.seal == nil, "Seal that ran out while hidden is not shown")
+
+-- emptying crescents
+fresh(); cast(20375); tick(15); check(slot().fill == 1, "drain off: full")
+db.drain = "top"; tick(0.2); local s = slot()
+check(s.fill > 0.45 and s.fill < 0.53 and math.abs(s.left.fire.h - db.size * s.fill) < 0.01, "half empty at half time")
+check(math.abs(s.left.fire.coord[3] - (1 - s.fill)) < 0.001 and s.left.fire.coord[1] == 1 and s.right.fire.coord[1] == 0 and s.left.ghost:IsShown(), "cut from the top, mirrored side too, faint rest shown")
+db.drain = "ends"; tick(1); s = slot(); check(math.abs(s.left.fire.coord[3] + s.left.fire.coord[4] - 1) < 0.001, "cut from both ends")
+cast(20375); tick(0.1); check(slot().fill > 0.98, "full again after a recast"); db.drain = "off"; tick(0.2)
+check(slot().left.fire.coord[3] == 0 and slot().left.fire.h == db.size and not slot().left.ghost:IsShown(), "switched off: whole picture back")
+db.drain = "top"; tick(16); SlashCmdList.PALASEALTRACKER(""); ns.TestDrain(); tick(1.5); check(slot().fill < 0.6, "preview empties them"); tick(3); check(slot().fill == 1, "and fills them again"); SlashCmdList.PALASEALTRACKER("")
+
+-- Echo dots
+fresh(); SIM.talent = false; ns.InitEcho(); enterCombat(); cast(20375)
+check(not echoEvents.events.PLAYER_SWING, "no talent: swings are not watched"); eevent("PLAYER_SWING"); check(not echoFrame:IsShown(), "no talent: no dots")
+SIM.talent = true; eevent("SPELLS_CHANGED"); check(ns.hasEcho and echoEvents.events.PLAYER_SWING, "talent learned: swings watched")
+eevent("PLAYER_SWING"); check(echoFrame:IsShown() and ns.echo.stacks == 1, "first copy")
+check(ns.echoDots[1].body.texture:find("pip_blades") and ns.echoDots[1].glow:IsShown() and not ns.echoDots[2].glow:IsShown(), "dots match the Seal's style")
+etick(1); check(echoFrame.scripts.OnUpdate == nil, "no loop while the dots rest")
+for i = 1, 4 do eevent("PLAYER_SWING"); etick(0.5) end check(ns.echo.stacks == 3 and echoFrame.scripts.OnUpdate, "three at most, pulsing when full")
+cast(20164); eevent("PLAYER_SWING"); check(ns.echo.seal == "JUSTICE" and ns.echo.stacks == 1 and ns.echoDots[1].body.texture:find("pip_chain"), "another Seal releases them and starts its own")
+db.styles.JUSTICE = "wing"; ns.RefreshEcho(); check(ns.echoDots[1].body.texture:find("pip_wing"), "wings on the Seal: wing dots")
+db.pips.JUSTICE = "crystal"; ns.RefreshEcho(); check(ns.echoDots[1].body.texture:find("pip_crystal"), "own dot shape")
+etick(14); check(echoFrame:IsShown(), "still stored after 14 s"); etick(1.2); check(not echoFrame:IsShown() and ns.echo.seal == nil, "gone after 15 s")
+cast(20375); eevent("PLAYER_SWING"); eevent("PLAYER_EQUIPMENT_CHANGED", 16); check(not echoFrame:IsShown(), "new weapon clears them")
+eevent("PLAYER_SWING"); ns.state.seal = nil; eevent("PLAYER_SWING"); check(ns.echo.stacks == 1, "a swing without a Seal changes nothing")
+SIM.talent = false; eevent("SPELLS_CHANGED"); check(not echoFrame:IsShown() and not echoEvents.events.PLAYER_SWING, "respec: dots gone")
+SIM.talent = true; db.echoPips = false; ns.UpdateEcho(); check(not echoEvents.events.PLAYER_SWING, "option off: swings not watched")
+SIM.talent = false; ns.UpdateEcho(); ns.TestEcho("LIGHT"); check(echoFrame:IsShown(), "test works without the talent"); etick(6); check(not echoFrame:IsShown() and echoFrame.scripts.OnUpdate == nil, "test ends")
+leaveCombat(); SlashCmdList.PALASEALTRACKER(""); db.pips = {}
+local dotButton; for _, f in ipairs(AllFrames) do if rawget(f, "dotSeal") == "JUSTICE" then dotButton = f end end
+dotButton:Click(); local dl = PalaSealTrackerDotList; check(dl:IsShown() and #dl.entries == 20 and dl.entries[1].chosen:IsShown(), "dot list: match + 19 shapes")
+dl.entries[1 + ns.STYLE_BY_KEY.boneskull.index]:Click(); check(db.pips.JUSTICE == "boneskull" and not dl:IsShown() and echoFrame:IsShown(), "choosing a shape sets and shows it")
+dotButton:Click(); dl.entries[1]:Click(); check(db.pips.JUSTICE == nil, "back to matching"); SlashCmdList.PALASEALTRACKER(""); check(not echoFrame:IsShown(), "closing the options ends the test")
+SlashCmdList.PALASEALTRACKER("echo")
+
+-- other classes (last: it switches the events off)
+fresh(); PLAYERCLASS = "MAGE"; fire("ADDON_LOADED", "PalaSealTracker")
+check(next(events.events) == nil and not PalaSealTrackerMinimapButton:IsShown() and not display:IsShown(), "other classes: no events, no button")
+db.locked = false; ns.ApplyVisual(false); check(not display:IsShown(), "other classes: nothing on screen")
 print("ALL TESTS PASSED")
 ''')

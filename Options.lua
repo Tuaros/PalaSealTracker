@@ -11,7 +11,7 @@ local panel
 local controls = {}   -- every control has a :Refresh() that reads the saved setting again
 local sealRows = {}
 local animButtons = {}
-local effectButtons = {}
+local choiceButtons = {}   -- { button, key of the setting }
 
 local GOLD = { 1, 0.82, 0 }
 
@@ -110,6 +110,26 @@ local function Button(parent, text, width, onClick)
     return button
 end
 
+-- A row of buttons, one per choice; the chosen one is lit
+local function Choices(parent, x, y, setting, list, width, after)
+    for i, choice in ipairs(list) do
+        local button = Button(parent, choice.label, width, function()
+            DB()[setting] = choice.key
+            ns.RefreshOptions()
+            after()
+        end)
+        button:SetPoint("TOPLEFT", parent, "TOPLEFT", x + (i - 1) * (width + 4), y)
+        button.key, button.setting = choice.key, setting
+        choiceButtons[#choiceButtons + 1] = button
+    end
+end
+
+local function Label(parent, text, x, y)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, y)
+    fs:SetText(text)
+end
+
 -- onPick(r, g, b) runs on every change in the colour window
 local function PickColor(r, g, b, onPick)
     local function apply() onPick(ColorPickerFrame:GetColorRGB()) end
@@ -180,7 +200,7 @@ end
 --------------------------------------------------------------------------
 -- One row per Seal (two lines):
 --   picture | Seal name                            [Default]
---           | [style name  v]   [x] Flames   colour
+--           | [style name  v]   [x] Flames   colour   Echo dot
 --------------------------------------------------------------------------
 
 local ROW_H = 62
@@ -195,39 +215,55 @@ end
 -- The list of styles: one shared window with every style drawn in the Seal's colour. Built when first used.
 local styleList
 
-local function BuildStyleList()
-    local COLS, CELL_W, CELL_H = 2, 168, 44
-    local lines = math.ceil(#ns.STYLES / COLS)
-    local list = CreateFrame("Frame", "PalaSealTrackerStyleList", panel, "BackdropTemplate")
+-- An empty pop-up list; a click anywhere else closes it
+local function ListWindow(name, width, height)
+    local list = CreateFrame("Frame", name, panel, "BackdropTemplate")
     list:SetFrameStrata("FULLSCREEN_DIALOG")
     list:SetClampedToScreen(true)
     list:EnableMouse(true)
-    list:SetSize(COLS * CELL_W + 16, lines * CELL_H + 16)
+    list:SetSize(width, height)
     list:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     list:SetBackdropColor(0.05, 0.05, 0.08, 0.97)
     list:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.6)
     list:Hide()
 
-    -- a click anywhere else closes the list
     local catcher = CreateFrame("Button", nil, list)
     catcher:SetFrameStrata("FULLSCREEN")
     catcher:SetAllPoints(UIParent)
     catcher:RegisterForClicks("AnyUp")
     catcher:SetScript("OnClick", function() list:Hide() end)
-
     list.entries = {}
+    return list
+end
+
+-- One clickable cell of a list, with its "chosen" and mouse-over light
+local function ListEntry(list, x, y, width, height, onClick)
+    local entry = CreateFrame("Button", nil, list)
+    entry:SetSize(width, height)
+    entry:SetPoint("TOPLEFT", list, "TOPLEFT", x, y)
+    entry.chosen = entry:CreateTexture(nil, "BACKGROUND")
+    entry.chosen:SetAllPoints()
+    entry.chosen:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.22)
+    local hover = entry:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, 1, 1, 0.12)
+    entry:SetScript("OnClick", onClick)
+    list.entries[#list.entries + 1] = entry
+    return entry
+end
+
+local function BuildStyleList()
+    local COLS, CELL_W, CELL_H = 2, 168, 44
+    local lines = math.ceil(#ns.STYLES / COLS)
+    local list = ListWindow("PalaSealTrackerStyleList", COLS * CELL_W + 16, lines * CELL_H + 16)
     for i, style in ipairs(ns.STYLES) do
         -- filled column by column, so it reads from top to bottom
         local col, line = math.floor((i - 1) / lines), (i - 1) % lines
-        local entry = CreateFrame("Button", nil, list)
-        entry:SetSize(CELL_W, CELL_H)
-        entry:SetPoint("TOPLEFT", list, "TOPLEFT", 8 + col * CELL_W, -8 - line * CELL_H)
-        local chosen = entry:CreateTexture(nil, "BACKGROUND")
-        chosen:SetAllPoints()
-        chosen:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.22)
-        local hover = entry:CreateTexture(nil, "HIGHLIGHT")
-        hover:SetAllPoints()
-        hover:SetColorTexture(1, 1, 1, 0.12)
+        local entry = ListEntry(list, 8 + col * CELL_W, -8 - line * CELL_H, CELL_W, CELL_H, function()
+            DB().styles[list.seal] = style.key
+            list:Hide()
+            AfterStyleChange(list.seal)
+        end)
         local pic = CreateFrame("Frame", nil, entry)
         pic:SetSize(52, 40)
         pic:SetPoint("LEFT", entry, "LEFT", 2, 0)
@@ -237,13 +273,7 @@ local function BuildStyleList()
         local label = entry:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         label:SetPoint("LEFT", pic, "RIGHT", 8, 0)
         label:SetText(style.label)
-        entry.chosen, entry.key = chosen, style.key
-        entry:SetScript("OnClick", function()
-            DB().styles[list.seal] = style.key
-            list:Hide()
-            AfterStyleChange(list.seal)
-        end)
-        list.entries[i] = entry
+        entry.key = style.key
     end
     return list
 end
@@ -261,6 +291,51 @@ local function ToggleStyleList(button, seal)
     styleList:ClearAllPoints()
     styleList:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -2)
     styleList:Show()
+end
+
+-- The list of Echo dot shapes: "match the style" first, then every shape
+local dotList
+
+local function BuildDotList()
+    local COLS, CELL = 5, 44
+    local lines = math.ceil(#ns.STYLES / COLS)
+    local list = ListWindow("PalaSealTrackerDotList", COLS * CELL + 16, lines * CELL + 46)
+    local function choose(key)
+        return function()
+            DB().pips[list.seal] = key
+            list:Hide()
+            ns.RefreshOptions()
+            ns.TestEcho(list.seal)
+        end
+    end
+    local match = ListEntry(list, 8, -8, COLS * CELL, 28, choose(nil))
+    match.key = false
+    match.label = match:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    match.label:SetPoint("CENTER")
+    match.label:SetText("Match the Seal's style")
+    for i, style in ipairs(ns.STYLES) do
+        local col, line = (i - 1) % COLS, math.floor((i - 1) / COLS)
+        local entry = ListEntry(list, 8 + col * CELL, -38 - line * CELL, CELL, CELL, choose(style.key))
+        entry.key = style.key
+        entry.pic = entry:CreateTexture(nil, "ARTWORK")
+        entry.pic:SetSize(32, 32)
+        entry.pic:SetPoint("CENTER")
+        Tooltip(entry, style.label)
+    end
+    return list
+end
+
+local function ToggleDotList(button, seal)
+    if not dotList then dotList = BuildDotList() end
+    if dotList:IsShown() and dotList.seal == seal then dotList:Hide() return end
+    dotList.seal = seal
+    for _, entry in ipairs(dotList.entries) do
+        if entry.key then ns.PaintPip(entry.pic, seal, entry.key) end
+        entry.chosen:SetShown((entry.key or nil) == DB().pips[seal])
+    end
+    dotList:ClearAllPoints()
+    dotList:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, -2)
+    dotList:Show()
 end
 
 local function SealRow(parent, seal, y)
@@ -287,13 +362,14 @@ local function SealRow(parent, seal, y)
         DB().colors[seal] = nil
         DB().styles[seal] = nil
         DB().flames[seal] = nil
+        DB().pips[seal] = nil
         AfterStyleChange(seal)
     end)
     reset:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -4)
     Tooltip(reset, "Default", "Puts this Seal back to its own colour and thematic style.")
 
     -- style: opens the list of all styles
-    local picker = Button(row, "", 146, function(self) ToggleStyleList(self, seal) end)
+    local picker = Button(row, "", 130, function(self) ToggleStyleList(self, seal) end)
     picker:SetPoint("BOTTOMLEFT", pic, "BOTTOMRIGHT", 6, 2)
     local arrow = picker:CreateTexture(nil, "OVERLAY")
     arrow:SetTexture("Interface\\Buttons\\UI-ScrollBar-ScrollDownButton-Up")
@@ -319,6 +395,19 @@ local function SealRow(parent, seal, y)
     swatch:SetScript("OnClick", function() OpenColorPicker(seal) end)
     Tooltip(swatch, "Colour", "Click to pick a colour for this Seal.")
 
+    local dot = CreateFrame("Button", nil, row, "BackdropTemplate")
+    dot:SetSize(24, 24)
+    dot:SetPoint("LEFT", swatch, "RIGHT", 8, 0)
+    dot:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
+    dot:SetBackdropColor(0, 0, 0, 0.5)
+    dot:SetBackdropBorderColor(1, 1, 1, 0.35)
+    dot.pic = dot:CreateTexture(nil, "ARTWORK")
+    dot.pic:SetSize(20, 20)
+    dot.pic:SetPoint("CENTER")
+    dot.dotSeal = seal
+    dot:SetScript("OnClick", function(self) ToggleDotList(self, seal) end)
+    Tooltip(dot, "Echo dots", "Shape of this Seal's Echo dots. They match its style unless you choose another one.")
+
     name:SetPoint("RIGHT", reset, "LEFT", -6, 0)
     name:SetWordWrap(false)
 
@@ -339,6 +428,7 @@ local function SealRow(parent, seal, y)
         flames:SetChecked(ns.Flames(seal) or style.builtInFlames)
         if style.builtInFlames then flames:Disable() else flames:Enable() end
         swatch:SetBackdropColor(ns.Color(seal))
+        ns.PaintPip(dot.pic, seal)
     end
     sealRows[#sealRows + 1] = row
     return row
@@ -426,10 +516,10 @@ local function Build()
     ----------------------------------------------------------------------
     Heading(content, "Display", y); y = y - 30
     Check(content, "Show the seal crescents", 8, y, "enabled", "Turn the on-screen crescents off or on.")
-    Check(content, "Lock position", COL2, y, "locked", "Untick to drag the crescents with the mouse. While unlocked and this window is open, they are always shown so you can place them around your character.")
+    Check(content, "Lock position", COL2, y, "locked", "Untick to drag the crescents with the mouse. While unlocked they are always shown out of combat, so you can place them around your character. In combat they never catch the mouse.")
     y = y - 26
     Check(content, "Show countdown", 8, y, "showTimer", "Seconds left on the Seal, between the crescents at the bottom.")
-    Check(content, "Pulse before it ends", COL2, y, "warnPulse", "The crescents pulse during the last 5 seconds of the Seal.")
+    Check(content, "Pulse before it ends", COL2, y, "warnPulse", "The crescents pulse during the last seconds of the Seal. Set how early under Alerts.")
     y = y - 26
     Check(content, "Show last seal when none", 8, y, "showIdle", "Keeps the last Seal on screen, faded, when no Seal is active. Pick its colour below.")
     Check(content, "Minimap button", COL2, y, "minimap", "Left-click it for these options, right-click to lock or unlock the crescents, drag it around the minimap.", function()
@@ -453,6 +543,17 @@ local function Build()
     Slider(content, "Faded seal opacity", COL2, y, 0.1, 1, 0.05, function() return DB().idleAlpha end,
         function(v) DB().idleAlpha = v; AfterChange(false) end, function(v) return math.floor(v * 100 + 0.5) .. "%" end)
     y = y - 52
+
+    Label(content, "Show the crescents", 8, y); y = y - 18
+    Choices(content, 8, y, "visibility", ns.VISIBILITY, 110, function() AfterChange(false) end)
+    y = y - 34
+    local ooc = Slider(content, "Opacity out of combat", 8, y, 0.05, 1, 0.05, function() return DB().oocAlpha end,
+        function(v) DB().oocAlpha = v end, function(v) return math.floor(v * 100 + 0.5) .. "%" end)
+    Tooltip(ooc, "Opacity out of combat", "Used with \"Dim outside\". While this window is open the crescents are shown in full.")
+    y = y - 52
+    Label(content, "Empty the crescents as the Seal runs out", 8, y); y = y - 18
+    Choices(content, 8, y, "drain", ns.DRAINS, 110, function() ns.TestDrain() end)
+    y = y - 40
 
     local halfW = math.floor((GetScreenWidth and GetScreenWidth() or 1920) / 2)
     local halfH = math.floor((GetScreenHeight and GetScreenHeight() or 1080) / 2)
@@ -486,16 +587,7 @@ local function Build()
     ColorLine(content, "Warning colour", 8, y, "warnColor", "Colour of the crescents and the screen edges while you have no Seal in combat. Default is red.",
         ns.WarnColor, function() ns.TestMissing() end)
     y = y - 30
-    for i, effect in ipairs(ns.WARN_EFFECTS) do
-        local button = Button(content, effect.label, 84, function()
-            DB().warnEffect = effect.key
-            ns.RefreshOptions()
-            ns.TestMissing()
-        end)
-        button:SetPoint("TOPLEFT", content, "TOPLEFT", 8 + (i - 1) * 88, y)
-        button.key = effect.key
-        effectButtons[i] = button
-    end
+    Choices(content, 8, y, "warnEffect", ns.WARN_EFFECTS, 84, function() ns.TestMissing() end)
     y = y - 28
     Check(content, "Flash the screen edges", 8, y, "warnEdges", "The edges of the screen light up in the warning colour too.", function() ns.TestMissing() end)
     Check(content, "Warning sound", COL2, y, "warnSound", "Plays the raid warning sound once when the warning starts.", function()
@@ -515,6 +607,57 @@ local function Build()
     local judgementSlider = Slider(content, "Judgement cooldown", 8, y, 5, 15, 0.5, function() return DB().judgementCD end,
         function(v) DB().judgementCD = v end, function(v) return string.format("%.1f sec", v) end)
     Tooltip(judgementSlider, "Judgement cooldown", "The game hides real cooldowns from addons in combat, so a timer is used. Set it to the cooldown in your Judgement tooltip.")
+    y = y - 50
+
+    Check(content, "Sound before the Seal ends", 8, y, "expirySound", "Plays a sound shortly before your Seal runs out.", function()
+        if DB().expirySound then ns.PlayExpirySound() end
+    end)
+    Check(content, "Only in combat", COL2, y, "expiryCombat", "Plays that sound only while you are fighting.")
+    y = y - 28
+    Choices(content, 8, y, "expirySoundKey", ns.EXPIRY_SOUNDS, 84, function() ns.PlayExpirySound() end)
+    y = y - 34
+    local lead = Slider(content, "Warn before the end", 8, y, 2, 10, 1, function() return DB().warnSeconds end,
+        function(v) DB().warnSeconds = v end, function(v) return v .. " sec" end)
+    Tooltip(lead, "Warn before the end", "How early the sound plays, the crescents pulse and the countdown turns red.")
+    y = y - 50
+
+    ----------------------------------------------------------------------
+    Heading(content, "Echo dots (Unsealed Wrath)", y); y = y - 30
+    local echoText = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    echoText:SetPoint("TOPLEFT", content, "TOPLEFT", 12, y)
+    echoText:SetPoint("RIGHT", content, "RIGHT", -8, 0)
+    echoText:SetJustifyH("LEFT")
+    controls[#controls + 1] = { Refresh = function()
+        echoText:SetText(ns.hasEcho and "|cff44ff44Talent learned:|r the dots show the Seal copies you have stored."
+            or "|cffffcc00Talent not learned:|r the dots stay hidden. Test still shows how they look.")
+    end }
+    y = y - 20
+    Check(content, "Show Echo dots", 8, y, "echoPips", "Up to three dots for the Seal copies stored by the Retribution talent Unsealed Wrath. Counted from your swings, because the game hides the buff in combat: a miss is counted too.", function() ns.UpdateEcho() end)
+    Check(content, "Show empty dots", COL2, y, "echoEmpty", "Shows the places that are not filled yet as faint dots.", function() ns.TestEcho() end)
+    y = y - 28
+    local testEcho = Button(content, "Test", 60, function() ns.TestEcho() end)
+    testEcho:SetPoint("TOPLEFT", content, "TOPLEFT", 8, y)
+    Tooltip(testEcho, "Test", "Fills the dots one by one.")
+    local dotsMatch = Button(content, "All match style", 120, function()
+        wipe(DB().pips)
+        ns.RefreshOptions(); ns.TestEcho()
+    end)
+    dotsMatch:SetPoint("LEFT", testEcho, "RIGHT", 6, 0)
+    Tooltip(dotsMatch, "All match style", "Every Seal's dots take the shape of its crescent style: feathers for wings, links for chains...")
+    local dotsPlain = Button(content, "All plain dots", 120, function()
+        for _, seal in ipairs(ns.SEAL_ORDER) do DB().pips[seal] = "simple" end
+        ns.RefreshOptions(); ns.TestEcho()
+    end)
+    dotsPlain:SetPoint("LEFT", dotsMatch, "RIGHT", 6, 0)
+    y = y - 34
+    Slider(content, "Dot size", 8, y, 12, 64, 1, function() return DB().echoSize end,
+        function(v) DB().echoSize = v; ns.TestEcho() end, function(v) return v .. " px" end)
+    Slider(content, "Dot height", COL2, y, -600, 200, 2, function() return DB().echoY end,
+        function(v) DB().echoY = v; ns.TestEcho() end, function(v) return v .. " px" end)
+    y = y - 52
+    local readySlider = Slider(content, "Pulse at", 8, y, 0, 3, 1, function() return DB().echoReady end,
+        function(v) DB().echoReady = v; ns.TestEcho() end, function(v) return v == 0 and "never" or (v .. (v == 1 and " dot" or " dots")) end)
+    Tooltip(readySlider, "Pulse at", "The dots pulse from this many stored copies on: time to swing with another Seal.")
     y = y - 50
 
     Heading(content, "Seal timer", y); y = y - 30
@@ -567,7 +710,7 @@ local function Build()
     end)
     allSimple:SetPoint("TOPLEFT", content, "TOPLEFT", 8, y)
     local allDetailed = Button(content, "Thematic", 96, function()
-        wipe(DB().styles); wipe(DB().flames)
+        wipe(DB().styles); wipe(DB().flames); wipe(DB().pips)
         ns.Refresh(); ns.RefreshOptions()
     end)
     allDetailed:SetPoint("LEFT", allSimple, "RIGHT", 6, 0)
@@ -587,7 +730,7 @@ local function Build()
     note:SetPoint("TOPLEFT", content, "TOPLEFT", 8, y - 4)
     note:SetPoint("RIGHT", content, "RIGHT", -8, 0)
     note:SetJustifyH("LEFT")
-    note:SetText("Click a Seal's picture to preview it. /pst opens this window (or the minimap button), /pst lock | unlock, /pst reset puts the crescents back in place, /pst status shows the current Seal and the purge check, /pst minimap shows or hides the minimap button.")
+    note:SetText("Click a Seal's picture to preview it. /pst opens this window (or the minimap button), /pst lock | unlock, /pst reset puts the crescents back in place, /pst status shows the current Seal and the purge check, /pst echo shows the Echo count, /pst minimap shows or hides the minimap button.")
     y = y - 40
 
     content:SetHeight(-y)
@@ -600,6 +743,8 @@ local function Build()
     panel:SetScript("OnHide", function()
         ns.optionsOpen = false
         if styleList then styleList:Hide() end
+        if dotList then dotList:Hide() end
+        ns.StopEchoTest()
         ns.preview, ns.testMissing = nil, nil
         ns.ApplyVisual(false)
     end)
@@ -612,8 +757,8 @@ function ns.RefreshOptions()
     for _, button in ipairs(animButtons) do
         if button.key == DB().animation then button:LockHighlight() else button:UnlockHighlight() end
     end
-    for _, button in ipairs(effectButtons) do
-        if button.key == DB().warnEffect then button:LockHighlight() else button:UnlockHighlight() end
+    for _, button in ipairs(choiceButtons) do
+        if button.key == DB()[button.setting] then button:LockHighlight() else button:UnlockHighlight() end
     end
 end
 
