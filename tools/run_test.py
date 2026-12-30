@@ -200,7 +200,7 @@ SlashCmdList.PALASEALTRACKER("minimap")
 reset(); SIM.buffApi = true; SIM.hiddenBuffID = nil; SIM.blindInCombat = false; SIM.buffUp = false; AURAS = {}
 if PalaSealTrackerOptions:IsShown() then SlashCmdList.PALASEALTRACKER("") end
 PalaSealTrackerDB.locked = true; PalaSealTrackerDB.showIdle = false; PalaSealTrackerDB.enabled = true
-PalaSealTrackerDB.warnEffect = "blink"; PalaSealTrackerDB.drain = "off"; PalaSealTrackerDB.visibility = "always"; PalaSealTrackerDB.expirySound = false; PalaSealTrackerDB.missingWarn = true; PalaSealTrackerDB.judgementGlow = true; PalaSealTrackerDB.judgementCD = 10
+PalaSealTrackerDB.warnEffect = "blink"; PalaSealTrackerDB.drain = "off"; PalaSealTrackerDB.visibility = "always"; PalaSealTrackerDB.expirySound = false; PalaSealTrackerDB.missingWarn = true;
 PalaSealTrackerDB.duration = 30; PalaSealTrackerDB.animation = "fade"
 ns.state.seal = nil; ns.testMissing = nil; ns.preview = nil; leaveCombat(); tick(5)
 check(not display:IsShown() and display.scripts.OnUpdate == nil, "no warning and no loop out of combat")
@@ -230,36 +230,10 @@ check(not display:IsShown(), "no warning when the Seal is unknown (reload in com
 leaveCombat(); DEAD = true; ns.state.known = true; enterCombat(); tick(3)
 check(not display:IsShown(), "no warning while dead")
 DEAD = nil; leaveCombat()
--- Judgement
-local flares, realFlare = 0, ns.Flare
-ns.Flare = function() flares = flares + 1; realFlare() end
-SIM.buffUp = true; enterCombat(); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); tick(1)
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(9.5)
-check(flares == 0, "no glow before Judgement is ready")
-tick(1); check(flares == 1 and ns.mode == "active", "glow when Judgement is ready")
-tick(2)
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(5)
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(6)
-check(flares == 1, "a newer Judgement restarts the wait"); tick(5)
-check(flares == 2, "one glow per Judgement")
-C_Spell.GetSpellCooldown = function() return { duration = 8 } end
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(8.5)
-check(flares == 3 and PalaSealTrackerDB.judgementCD == 8, "real cooldown used when readable")
-C_Spell.GetSpellCooldown = function() return { duration = 1.5 } end
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(1)
-check(PalaSealTrackerDB.judgementCD == 8, "global cooldown not mistaken for it")
-issecretvalue = function(v) return v == "SECRET" end
-C_Spell.GetSpellCooldown = function() return { duration = "SECRET" } end
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(8.5)
-check(flares == 4, "hidden cooldown: own timer"); issecretvalue = nil
-PalaSealTrackerDB.judgementGlow = false
-fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20375); fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271); tick(9)
-check(flares == 4, "glow option off"); PalaSealTrackerDB.judgementGlow = true
 ns.state.seal = nil; leaveCombat(); tick(1)
 SlashCmdList.PALASEALTRACKER("")
 ns.TestMissing(); check(ns.mode == "missing", "warning test button"); tick(4); check(ns.mode ~= "missing", "warning test ends")
-ns.TestFlare(); check(flares == 5 and display.scripts.OnUpdate, "glow test button"); tick(2)
-check(display.scripts.OnUpdate == nil, "loop stops after the glow")
+check(display.scripts.OnUpdate == nil, "loop stops after the test")
 SlashCmdList.PALASEALTRACKER("")
 -- ===== the style list =====
 wipe(PalaSealTrackerDB.styles)
@@ -407,8 +381,6 @@ SlashCmdList.PALASEALTRACKER("echo")
 -- found by the review
 fresh(); db.locked = false; inCombat = true; ns.state.inCombat = false; fire("PLAYER_ENTERING_WORLD")
 check(not display:IsShown() and ns.state.inCombat, "reload in combat while unlocked: nothing in the way of the mouse")
-fresh(); db.showIdle = true; enterCombat(); cast(20375); db.missingWarn = false; ns.Flare(); tick(0.3)
-ns.state.expires = GetTime(); tick(1); check(ns.mode == "idle" and not slot().left.flash:IsShown(), "glow is cleared when the Seal ends during it")
 fresh(); enterCombat(); cast(20164); SPELLNAMES[999001] = "Seal of Command"; local known = IsPlayerSpell; IsPlayerSpell = function(id) return id ~= 999001 and known(id) end
 cast(999001); check(ns.state.seal == "JUSTICE", "a proc named like a Seal is not a cast"); SPELLNAMES[999002] = "Seal of Command"; cast(999002); check(ns.state.seal == "COMMAND", "an unlisted rank the player knows is"); IsPlayerSpell = known
 fresh(); db.expirySound, db.expiryCombat = true, false; enterCombat(); cast(20375); tick(26); check(#SOUNDS == 1, "sound played")

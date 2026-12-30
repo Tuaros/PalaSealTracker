@@ -605,16 +605,6 @@ local function Build()
     Slider(content, "Screen edge strength", 8, y, 0.1, 1, 0.05, function() return DB().edgeAlpha end,
         function(v) DB().edgeAlpha = v; ns.TestMissing() end, function(v) return math.floor(v * 100 + 0.5) .. "%" end)
     y = y - 48
-    Check(content, "Glow when Judgement is ready", 8, y, "judgementGlow", "The crescents flare up when Judgement can be used again, while a Seal is active.")
-    local testFlare = Button(content, "Test", 60, function() ns.TestFlare() end)
-    testFlare:SetPoint("TOPLEFT", content, "TOPLEFT", COL2 + 4, y - 1)
-    Tooltip(testFlare, "Test", "Plays the glow once.")
-    y = y - 40
-    local judgementSlider = Slider(content, "Judgement cooldown", 8, y, 5, 15, 0.5, function() return DB().judgementCD end,
-        function(v) DB().judgementCD = v end, function(v) return string.format("%.1f sec", v) end)
-    Tooltip(judgementSlider, "Judgement cooldown", "The game hides real cooldowns from addons in combat, so a timer is used. Set it to the cooldown in your Judgement tooltip.")
-    y = y - 50
-
     Check(content, "Sound before the Seal ends", 8, y, "expirySound", "Plays a sound shortly before your Seal runs out.", function()
         if DB().expirySound then ns.PlayExpirySound() end
     end)

@@ -11,7 +11,6 @@ A light World of Warcraft addon for Paladins on WoW Forever (interface 16001). I
 - Countdown, and a pulse shortly before the Seal ends
 - Swap animations: crossfade, zoom, flip, sweep in and flash
 - Warning when you are in combat without a Seal: your own colour, four effects, glowing screen edges and an optional sound
-- Glow when Judgement is ready again
 - Echo dots for the Retribution talent Unsealed Wrath, shaped to match each Seal's style
 - Crescents that empty as the Seal runs out (optional)
 - Sound before the Seal ends (optional)

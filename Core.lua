@@ -152,7 +152,6 @@ ns.DEFAULTS = {
     duration = 30, learnDuration = true, combatCheck = true,
     missingWarn = true, warnEffect = "blink", warnEdges = true, edgeAlpha = 0.6, warnSound = false,
     warnColor = {}, idleColor = {},   -- empty: red / the Seal's own colour
-    judgementGlow = true, judgementCD = 10,
     visibility = "always", oocAlpha = 0.35,
     drain = "off",
     expirySound = false, expirySoundKey = "ping", expiryCombat = true,
@@ -166,10 +165,8 @@ ns.DEFAULTS = {
 local DEFAULTS = ns.DEFAULTS
 local MIN_DURATION, MAX_DURATION = 10, 120
 
-local MIN_JUDGEMENT_CD, MAX_JUDGEMENT_CD = 5, 15
 local MISSING_DELAY = 1.5   -- seconds in combat without a Seal before the warning starts
 local DRAIN_DEMO = 3        -- seconds, preview of the emptying crescents
-local FLARE_TIME = 1.2      -- length of the "Judgement is ready" flare
 
 -- known: false until a Seal was cast or the buffs were read once (a /reload in combat hides the Seal)
 local state = { seal = nil, lastSeal = nil, expires = 0, castAt = 0, spellID = nil }
@@ -559,8 +556,6 @@ end
 -- Countdown, pulse and expiry. The OnUpdate script only exists while it has work to do.
 --------------------------------------------------------------------------
 
-local flare   -- { t } while the "Judgement is ready" flare plays
-
 local demo    -- { t } while the options preview the emptying crescents
 
 -- Empties the crescents with the time left. Moves in steps of about one pixel, so most ticks do nothing.
@@ -577,7 +572,7 @@ local function UpdateFill()
     fill = math.max(0, math.min(1, math.ceil(fill * db.size) / db.size))
     if fill ~= cur.fill then
         cur.fill = fill
-        if not anim and not flare then ResetSlot(cur) end
+        if not anim then ResetSlot(cur) end
     end
 end
 
@@ -644,7 +639,7 @@ end
 
 -- true while the OnUpdate script has something to do
 local function Busy()
-    return (anim or flare or demo or state.seal or ns.mode == "missing") and true or false
+    return (anim or demo or state.seal or ns.mode == "missing") and true or false
 end
 
 local function Tick(_, elapsed)
@@ -652,17 +647,6 @@ local function Tick(_, elapsed)
         demo.t = demo.t + elapsed
         if demo.t >= DRAIN_DEMO then demo = nil end
         UpdateFill()
-    end
-    if flare then
-        flare.t = flare.t + elapsed
-        local p = flare.t / FLARE_TIME
-        if p >= 1 then
-            flare = nil
-            if not anim then ResetSlot(cur) end
-        elseif not anim then
-            -- two swells, the second one weaker
-            SetSlotTransform(cur, 1, 1, 0, 1, math.abs(math.sin(p * 2 * math.pi)) * (1 - 0.5 * p))
-        end
     end
     if anim then
         anim.t = anim.t + elapsed
@@ -726,7 +710,7 @@ function ns.ApplyVisual(animate)
     if ns.RefreshEcho then ns.RefreshEcho() end
     if not db.enabled or (ns.otherClass and not ns.optionsOpen) then
         FinishAnim()
-        flare, demo = nil, nil
+        demo = nil
         ns.mode = nil
         edges:Hide()
         StopTicker()
@@ -771,10 +755,6 @@ function ns.ApplyVisual(animate)
     dragText:SetShown(movable)
     dragBorder:SetShown(movable)
 
-    if flare and mode ~= "active" and mode ~= "preview" then
-        flare = nil
-        if not anim then ResetSlot(cur) end   -- do not leave the glow standing
-    end
     if mode ~= "preview" then demo = nil end
     if not seal then
         FinishAnim()
@@ -826,21 +806,7 @@ function ns.PreviewNext()
     ns.ApplyVisual(true)
 end
 
--- The Seal's crescents flare up: Judgement is ready again
-function ns.Flare()
-    if not display:IsShown() or (ns.mode ~= "active" and ns.mode ~= "preview") then return end
-    flare = { t = 0 }
-    EnsureTicker()
-end
-
 -- "Test" buttons in the options
-function ns.TestFlare()
-    ns.testMissing = nil
-    ns.preview = ns.preview or state.seal or state.lastSeal or "RIGHTEOUSNESS"
-    ns.ApplyVisual(false)
-    ns.Flare()
-end
-
 function ns.TestDrain()
     ns.testMissing = nil
     ns.preview = ns.preview or state.seal or state.lastSeal or "RIGHTEOUSNESS"
@@ -951,48 +917,6 @@ local function SealOfCast(spellID)
     return seal or nil
 end
 
---------------------------------------------------------------------------
--- Judgement ready: this client hides real cooldowns from addons in combat, so a timer of our own starts
--- when you cast Judgement. If the real cooldown can be read, its length replaces the setting.
---------------------------------------------------------------------------
-
-local JUDGEMENT_ID = 20271
-local judgementCast   -- a new table for every cast, so an older timer cannot fire for a newer cast
-
-local function IsJudgement(spellID)
-    if type(spellID) ~= "number" or Secret(spellID) then return false end
-    return spellID == JUDGEMENT_ID or SpellName(spellID) == "Judgement"
-end
-
-local function LearnJudgementCooldown(spellID)
-    if not (C_Spell and C_Spell.GetSpellCooldown) then return end
-    local ok, info = pcall(C_Spell.GetSpellCooldown, spellID)
-    if not ok or Secret(info) or type(info) ~= "table" then return end
-    local duration = info.duration
-    if Secret(duration) or type(duration) ~= "number" then return end
-    -- shorter answers are the global cooldown
-    if duration >= MIN_JUDGEMENT_CD and duration <= MAX_JUDGEMENT_CD and duration ~= ns.db.judgementCD then
-        ns.db.judgementCD = duration
-        if ns.RefreshOptions then ns.RefreshOptions() end
-    end
-end
-
-local function OnJudgement(spellID)
-    local cast = { at = GetTime() }
-    judgementCast = cast
-    local function check()
-        if judgementCast ~= cast then return end
-        local left = cast.at + ns.db.judgementCD - GetTime()
-        if left > 0.02 then C_Timer.After(left, check) return end   -- the length was learned meanwhile
-        judgementCast = nil
-        if ns.db.judgementGlow and ns.mode == "active" then ns.Flare() end
-    end
-    C_Timer.After(0.2, function()
-        pcall(LearnJudgementCooldown, spellID)
-        check()
-    end)
-end
-
 -- Sound shortly before the Seal ends. One timer per cast; it does nothing if the Seal changed meanwhile.
 local alertFor   -- the end time the timer was started for
 local alerted    -- the end time the sound was played for
@@ -1018,10 +942,7 @@ local SignalsSayGoneProbe   -- set below (the purge check), used right after a c
 
 local function OnCast(spellID)
     local seal = SealOfCast(spellID)
-    if not seal then
-        if IsJudgement(spellID) then OnJudgement(spellID) end
-        return
-    end
+    if not seal then return end
     state.known = true
     state.lost = nil
     state.seal, state.lastSeal = seal, seal
@@ -1132,6 +1053,8 @@ end
 -- cast either. And should a Seal be cleared by mistake, it comes back as soon as a signal shows it again.
 -- Two checks in a row must agree (0.3 sec apart), so a one-frame hiccup never clears a Seal.
 --------------------------------------------------------------------------
+
+local JUDGEMENT_ID = 20271
 
 -- Silenced, stunned, feared...: true, false or nil (cannot tell). Casting a Seal needs no Seal, so if that is
 -- not possible either (and not for lack of mana), an unusable Judgement says nothing about the Seal.
